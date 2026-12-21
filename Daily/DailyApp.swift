@@ -85,6 +85,8 @@ struct DailyApp: App {
         #if DEBUG
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
             Color.clear // Unit tests must not restore credentials or start production requests.
+        } else if ProcessInfo.processInfo.arguments.contains("--preferences-ui-test") {
+            ProfileView(preferencesClient: .uiTestFixture)
         } else if let scenario = S2ReaderUITestScenario.current {
             S2ArticleReaderUITestHost(scenario: scenario)
         } else {
@@ -194,6 +196,17 @@ private struct S2ArticleReaderUITestHost: View {
             )
         )
         return article
+    }
+}
+#endif
+
+#if DEBUG
+private extension PreferencesClient {
+    static var uiTestFixture: Self {
+        var client = Self()
+        client.load = { PreferencesSnapshot(draft: PreferencesDraft(), reader: nil) }
+        client.save = { _, _ in }
+        return client
     }
 }
 #endif

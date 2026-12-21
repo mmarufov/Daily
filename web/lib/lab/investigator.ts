@@ -302,7 +302,8 @@ export function readiness(env: Readonly<Record<string, string | undefined>> = pr
       ],
     }
   }
-  if ((env.LAB_MAX_USD ?? '').trim() === '') {
+  const ceiling = Number(env.LAB_MAX_USD)
+  if (!Number.isFinite(ceiling) || ceiling <= 0) {
     return {
       ready: false,
       reason: 'missing-budget',

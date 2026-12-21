@@ -1,16 +1,14 @@
-"""Import `app.main` in a test process without its heavy third-party deps.
-
-`app.main` pulls in FastAPI, psycopg, the OpenAI SDK and more at import time.
-Tests that only need its pure logic (leader election, schema guard, helpers)
-install these stubs first. Importing this module has the side effect of
-registering the stubs; import it before `from app import main`.
-
-Only modules that are genuinely absent are stubbed, so a real dependency is
-always preferred when the environment has it.
-"""
+"""Isolate provider access while using the installed HTTP and database libraries."""
 import os
 import sys
 import types
+
+# Import installed packages before older test modules try to stub them.
+import bs4  # noqa: F401
+import fastapi  # noqa: F401
+import feedparser  # noqa: F401
+import httpx  # noqa: F401
+import jwt  # noqa: F401
 
 # `app.main` builds a ChatService at import time, which constructs an
 # OpenAIService, which refuses to exist without a key. Nothing in these tests
@@ -31,14 +29,6 @@ class _FakeOpenAI:
         self.embeddings = types.SimpleNamespace(create=None)
 
 
-# S8 tests can import the consumer graph before provider test modules. Prefer
-# the installed transport, not merely an already-imported transport; otherwise
-# exception classification captures a permanent incomplete stub at import time.
-try:
-    import httpx
-except ImportError:
-    _stub("httpx", types.SimpleNamespace(AsyncClient=object))
-_stub("bs4", types.SimpleNamespace(BeautifulSoup=object))
 _stub("openai", types.SimpleNamespace(OpenAI=_FakeOpenAI))
 _stub("dotenv", types.SimpleNamespace(load_dotenv=lambda *a, **kw: None))
 
@@ -73,70 +63,13 @@ try:
         _stub_service.client = _FakeOpenAI()
         _stub_service.model = "test-model"
         _stub_service.scoring_model = "test-model"
+        _stub_service.keyed_scoring = False
         _svc._openai_service = _stub_service
 except Exception as exc:  # pragma: no cover
     SEED_ERROR = exc
 
 _stub("jose", types.SimpleNamespace(jwt=types.SimpleNamespace(decode=lambda *a, **kw: {})))
 _stub("jose.jwt", sys.modules["jose"].jwt)
-_stub("jwt", types.SimpleNamespace(
-    get_unverified_header=lambda *a: {},
-    decode=lambda *a, **kw: {},
-))
-
-def _fastapi_is_incomplete() -> bool:
-    """True when no fastapi is registered, or a thinner stub from another test
-    module is. Never true for the real package, which has all of these."""
-    mod = sys.modules.get("fastapi")
-    if mod is None:
-        return True
-    return not all(hasattr(mod, a) for a in
-                   ("FastAPI", "HTTPException", "Header", "Depends", "Query", "Request", "Body"))
-
-
-if _fastapi_is_incomplete():
-    fastapi = types.ModuleType("fastapi")
-    fastapi.FastAPI = type("FastAPI", (), {
-        "__init__": lambda self, **kw: None,
-        "post": lambda self, *a, **kw: lambda f: f,
-        "get": lambda self, *a, **kw: lambda f: f,
-        "delete": lambda self, *a, **kw: lambda f: f,
-        "put": lambda self, *a, **kw: lambda f: f,
-        "on_event": lambda self, *a, **kw: lambda f: f,
-        "middleware": lambda self, *a, **kw: lambda f: f,
-        "add_middleware": lambda self, *a, **kw: None,
-        "exception_handler": lambda self, *a, **kw: lambda f: f,
-        "include_router": lambda self, *a, **kw: None,
-        "patch": lambda self, *a, **kw: lambda f: f,
-    })
-    fastapi.HTTPException = type("HTTPException", (Exception,), {
-        "__init__": lambda self, status_code=500, detail="":
-            (setattr(self, "status_code", status_code), setattr(self, "detail", detail))[0],
-    })
-    fastapi.APIRouter = fastapi.FastAPI
-    fastapi.Header = lambda **kw: None
-    fastapi.Depends = lambda f: None
-    fastapi.Query = lambda **kw: None
-    fastapi.Request = object
-    fastapi.Body = lambda **kw: None
-    sys.modules["fastapi"] = fastapi
-
-    middleware = types.ModuleType("fastapi.middleware")
-    cors = types.ModuleType("fastapi.middleware.cors")
-    cors.CORSMiddleware = object
-    sys.modules["fastapi.middleware"] = middleware
-    sys.modules["fastapi.middleware.cors"] = cors
-
-    responses = types.ModuleType("fastapi.responses")
-    class JSONResponse:
-        def __init__(self, *, status_code=200, content=None, **_kwargs):
-            self.status_code = status_code
-            self.content = content
-
-    responses.JSONResponse = JSONResponse
-    responses.StreamingResponse = object
-    sys.modules["fastapi.responses"] = responses
-
 if "psycopg2" not in sys.modules:
     pg = types.ModuleType("psycopg2")
     pg.connect = lambda *a, **kw: None

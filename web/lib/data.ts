@@ -14,8 +14,10 @@
  * how a dashboard starts showing a comparison against the wrong thing.
  */
 
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+
+import { readVerifiedRun } from './export-integrity'
 
 import {
   parseArtifact,
@@ -46,23 +48,16 @@ const BUNDLED_DIR = join(process.cwd(), 'public', 'artifacts')
 function blobBase(): string | null {
   const raw = process.env.ARTIFACTS_BLOB_BASE_URL
   if (raw === undefined || raw.trim() === '') return null
-  return raw.replace(/\/+$/, '')
+  return raw.trim().replace(/\/+$/, '')
 }
 
-async function fetchJson(url: string): Promise<unknown> {
-  // Public artifacts are immutable and content-addressed by run id, so they are
-  // safe to cache for a long time. A stale manifest is the failure we care
-  // about, so it is revalidated more aggressively by its own caller.
-  const response = await fetch(url, { next: { revalidate: 3600, tags: ['artifacts'] } })
-  if (!response.ok) {
-    throw new Error(`${response.status} ${response.statusText} for ${url}`)
-  }
-  return response.json()
-}
-
-async function readBundledJson(name: string): Promise<unknown> {
-  const text = await readFile(join(BUNDLED_DIR, name), 'utf8')
-  return JSON.parse(text)
+async function fetchBytes(url: string, revalidate = 3600): Promise<Buffer> {
+  const response = await fetch(url, {
+    next: { revalidate, tags: ['artifacts'] },
+    signal: AbortSignal.timeout(5_000),
+  })
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText} for ${url}`)
+  return Buffer.from(await response.arrayBuffer())
 }
 
 /** Load the manifest and the list of available runs. */
@@ -72,7 +67,7 @@ export async function loadIndex(): Promise<ArtifactIndex> {
 
   if (base !== null) {
     try {
-      const raw = await fetchJson(`${base}/manifest.json`)
+      const raw: unknown = JSON.parse((await fetchBytes(`${base}/manifest.json`, 60)).toString('utf8'))
       const parsed = parseManifest(raw)
       if (parsed.ok) {
         return {
@@ -95,7 +90,7 @@ export async function loadIndex(): Promise<ArtifactIndex> {
   }
 
   try {
-    const raw = await readBundledJson('manifest.json')
+    const raw: unknown = JSON.parse(await readFile(join(BUNDLED_DIR, 'manifest.json'), 'utf8'))
     const parsed = parseManifest(raw)
     if (parsed.ok) {
       return {
@@ -114,19 +109,6 @@ export async function loadIndex(): Promise<ArtifactIndex> {
     })
   }
 
-  // Last resort: enumerate whatever artifacts exist without a manifest, and
-  // mark the index incomplete so nothing claims a verified published set.
-  try {
-    const files = (await readdir(BUNDLED_DIR)).filter(
-      (f) => f.endsWith('.json') && f !== 'manifest.json',
-    )
-    if (files.length > 0) {
-      return { manifest: null, entries: [], source: 'bundled', errors, incomplete: true }
-    }
-  } catch {
-    // Nothing to enumerate.
-  }
-
   return { manifest: null, entries: [], source: 'bundled', errors, incomplete: true }
 }
 
@@ -136,19 +118,19 @@ export type ArtifactLoad =
 
 export async function loadArtifact(entry: ManifestEntry): Promise<ArtifactLoad> {
   const base = blobBase()
-  const attempts: { where: string; read: () => Promise<unknown> }[] = []
+  const attempts: { where: string; read: () => Promise<Buffer> }[] = []
   if (base !== null) {
-    attempts.push({ where: `${base}/${entry.file}`, read: () => fetchJson(`${base}/${entry.file}`) })
+    attempts.push({ where: `${base}/${entry.file}`, read: () => fetchBytes(`${base}/${entry.file}`) })
   }
   attempts.push({
     where: `public/artifacts/${entry.file}`,
-    read: () => readBundledJson(entry.file),
+    read: () => readFile(join(BUNDLED_DIR, entry.file)),
   })
 
   const issues: string[] = []
   for (const attempt of attempts) {
     try {
-      const raw = await attempt.read()
+      const raw = readVerifiedRun(await attempt.read(), entry)
       const parsed = parseArtifact(raw)
       if (parsed.ok) {
         return {

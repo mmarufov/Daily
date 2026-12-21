@@ -12,6 +12,11 @@ from app.services.assembly_contract import RECIPE
 from app.services.reader_contract import canonical_hash
 
 
+@pytest.fixture(autouse=True)
+def reader_receipts(monkeypatch):
+    monkeypatch.setenv("S5_READER_ENABLED", "true")
+
+
 def uid(number):
     return str(UUID(int=number))
 
@@ -264,7 +269,7 @@ def test_new_receipted_read_locks_reader_before_article_and_increments_once():
     assert first["inserted"] == another["inserted"] == 1 and replay["inserted"] == 0
     assert db.revision == 1
     sqls = [sql for sql, _ in db.calls]
-    guard = next(index for index, sql in enumerate(sqls) if "reader_profiles" in sql)
+    guard = next(index for index, sql in enumerate(sqls) if "FROM public.reader_profiles" in sql)
     article_write = next(index for index, sql in enumerate(sqls) if "INSERT INTO public.reading_events" in sql)
     assert "FOR UPDATE" in sqls[guard] and guard < article_write
     assert not any("learning_revision=" in sql for sql in sqls)

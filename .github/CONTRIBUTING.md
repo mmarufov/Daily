@@ -24,24 +24,24 @@ this costs nothing and returns the same answer every time. See
 
 ## Getting set up
 
+From the repository root, use Python 3.12 and run the setup and contract checks.
+
 ```bash
-cd backend
-python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt -r requirements-dev.txt
-cp .env.example .env            # fill in DATABASE_URL and OPENAI_API_KEY
-uvicorn app.main:app --reload --port 8080
+bash scripts/setup.sh
+swift test --package-path DailyAPI
+open Daily.xcodeproj
 ```
 
-For the iOS app, open `Daily.xcodeproj` in Xcode 16+ (iOS 17 deployment target),
-sign the target with your own team and bundle ID, and point `AppConfig.swift` or the
-`DAILY_BACKEND_URL` Info.plist key at your backend.
+The Daily app targets iOS 26. Use Xcode 26 or later and the Daily scheme. The app
+connects to the hosted backend by default. A different hosted deployment needs its
+own `DAILY_BACKEND_URL` Info.plist value and matching sign-in configuration.
+[Setup and testing](../README.md#getting-started) covers the native client IDs and web checks.
 
 ## Before you open a pull request
 
 ```bash
 cd backend
-EVAL_OFFLINE=1 python -m pytest tests/ -q            # what CI runs
-EVAL_OFFLINE=1 python -m pytest tests/test_eval_gate.py   # the regression gate
+PYTHON_DOTENV_DISABLED=1 EVAL_OFFLINE=1 venv/bin/python -m pytest tests/ -q
 ```
 
 CI additionally runs the Postgres contract suites against a disposable
@@ -49,13 +49,9 @@ CI additionally runs the Postgres contract suites against a disposable
 deterministic test was skipped rather than executed. A suite that silently
 skips is treated as a failure, not a pass.
 
-If you changed a prompt, a model, or batch composition, cache keys change and the
-gate will fail with `CacheMiss`. Re-warm it with an API key and commit the result:
-
-```bash
-python -m evals.run --runner prod --all-snapshots
-python -m evals.llm_cache gc     # drop entries no scorecard references
-```
+Changes to a prompt, model or batch composition require new recordings. Keep
+them separate from the committed evidence until the cost and baseline changes
+have been reviewed. See [evaluation protocols](../backend/evals/README.md#replay-protocols).
 
 ## Conventions
 

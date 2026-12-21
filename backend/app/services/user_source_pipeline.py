@@ -12,6 +12,7 @@ from app.services.feed_service import (  # noqa: I100
     FEED_CACHE_TTL_MINUTES,
     _canonicalize_url,
     _load_cached_feed,
+    _select_cached_edition,
     _load_user_preferences,
     get_personalized_feed,
 )
@@ -301,11 +302,14 @@ def get_feed_state(conn, user_id: str, limit: int = 50) -> dict:
     if not cached:
         return {"status": "needs_build", "articles": []}
 
-    ready_articles = [article for article in cached if article.get("relevant", False)]
+    ready_articles = _select_cached_edition(cached, limit)
     if not ready_articles:
         return {"status": "needs_build", "articles": []}
 
-    return {"status": "ready", "articles": ready_articles[:limit]}
+    result = {"status": "ready", "articles": ready_articles}
+    if ready_articles[0].get("feed_request_id"):
+        result["feed_request_id"] = ready_articles[0]["feed_request_id"]
+    return result
 
 
 async def build_feed_for_user(conn, user_id: str, limit: int = 50) -> dict:

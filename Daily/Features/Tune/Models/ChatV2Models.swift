@@ -287,11 +287,7 @@ enum ChatIntent: String, CaseIterable, Identifiable {
 
 // MARK: - Tune-specific payloads (Phase 4 scaffold)
 
-/// Weight-diff emitted by the backend when a tuning turn changes the user's
-/// taste signals. Drives DiffToast.
-///
-/// TODO(backend): backend doesn't emit `weight_diff` events yet. Once it does,
-/// the iOS-side decoder below will route them to TuneViewModel.pendingDiff.
+/// Reserved stream payload. Preference changes use reviewed reader proposals.
 struct WeightDiffPayload: Codable, Equatable {
     let summary: String
     let topicDeltas: [TopicDelta]
@@ -310,9 +306,7 @@ struct TopicDelta: Codable, Equatable {
     let magnitude: Double
 }
 
-/// Held in TuneViewModel for 10 minutes after a diff toast clears. Drives the
-/// UndoPill in the top corner. Real Undo requires a backend endpoint that
-/// reverses the last weight-diff (TODO).
+/// Prototype for a future reversible preference change.
 struct PersistedUndo: Identifiable, Equatable {
     let id: UUID
     let label: String
@@ -431,4 +425,19 @@ extension JSONDecoder {
         }
         return decoder
     }()
+}
+
+/// Daily sends one JSON line per event. Decode it immediately so blank separator lines are optional.
+struct ChatStreamDecoder {
+    private var eventName: String?
+
+    mutating func receive(_ line: String) throws -> StreamingEvent? {
+        if line.hasPrefix("event:") {
+            eventName = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+            return nil
+        }
+        guard line.hasPrefix("data:"), let name = eventName else { return nil }
+        eventName = nil
+        return try StreamingEvent.decode(event: name, data: Data(line.dropFirst(5).utf8))
+    }
 }

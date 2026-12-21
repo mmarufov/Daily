@@ -144,9 +144,23 @@ Anyone can start a run with `POST /api/lab/run`. It calls no model, so the only 
 | Per UTC day, across all visitors | 50 runs | 00:00 UTC |
 | Per UTC day, across all visitors | 20 minutes of microVM CPU, as the platform meters it | 00:00 UTC |
 
-Each admission is one atomic 12-command transaction against Upstash Redis that reserves every counter and then decides. A refusal is refunded, returns 429 with `Retry-After`, and names the limit that resets last. A run the platform did not meter is charged its worst case, 2 vCPUs for 120 seconds. When the store is unset or unreachable the route answers 503 and starts nothing. Each function instance remembers recent refusals for 60 seconds, so a client hammering the route costs one store transaction per instance per minute.
+A Redis transaction reserves a slot, one run and up to 240,000 CPU milliseconds
+(two vCPUs for 120 seconds) before admission. A run requires that much remaining
+capacity. A successful release replaces its reservation with the measured CPU time.
+A duplicate release updates the same slot. A missing measurement or failed release
+keeps the full charge through the UTC day.
 
-The limits are code constants, so raising one is a reviewed commit. Every response carries an `X-Lab-Instance` header that identifies the function instance. On production, a 12-request burst that landed on 12 different instances admitted exactly the two runs its address had left, and the daily CPU counter matched the platform's meters to the millisecond. Live runs never enter the published set.
+Refusals and confirmed startup failures release the reservation. A 429 includes
+`Retry-After` and the limit that resets last. Instances cache address and daily
+run-count refusals for up to a minute. CPU and concurrency checks always read
+the store. An unavailable store closes admission with a 503.
+
+**Rollout.** Stop admission on the previous deployment and let its active workflows
+finish before switching traffic. New instances read the old deployment’s counters
+for the current UTC day and add them to the per-slot totals in
+`lab:public:ledger:YYYY-MM-DD`. The existing Upstash connection needs no schema
+migration. Older instances cannot see reservations made by the new ones. Keep
+admission closed on older versions if rolling back before the next UTC day.
 
 ## Investigator agents
 
@@ -195,17 +209,22 @@ The step that holds a secret never executes code a pull request could have writt
 
 | Content | Cache policy |
 |---|---|
-| `/artifacts/*` | `public, max-age=31536000, immutable` |
+| `/artifacts/*` | `public, max-age=0, must-revalidate` |
 | Published artifacts on Blob | One year |
 | Published `manifest.json` | 60 seconds |
 | Lab API responses | `no-store` |
 
-## Run it locally
+## Build and verify
+
+Use Node.js 24.
 
 ```bash
 cd web
 npm ci
-npm run dev            # http://localhost:3000
+npm run lint
+npm run typecheck
+npm test
+npm run build
 ```
 
 The site, the explorer and the recorded runs need no credentials, database or provider key; they read committed evidence under `backend/evals/` and `backend/lab/`. A deployed function cannot read outside its root directory, so `npm run stage:lab` copies the files the Lab's functions open into `web/lab-evidence/` before every `dev`, `build` and `test`. That directory is gitignored and rebuilt each time.
@@ -214,11 +233,12 @@ The site, the explorer and the recorded runs need no credentials, database or pr
 |---|---|
 | `npm run dev` | Development server |
 | `npm run build` / `npm run start` | Production build and server |
+| `npm run lint` | ESLint with Next.js and TypeScript rules |
 | `npm run typecheck` | `tsc --noEmit` with `strict`, `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` |
-| `npm test` | Vitest: more than 330 tests, including the sieve, the evaluator, the limits and export determinism |
-| `npm run test:e2e` | Playwright: more than 90 tests in desktop Chrome, Pixel 7 and iPhone 14 WebKit, against marufov.com by default, with every Lab API call intercepted |
+| `npm test` | Vitest: 379 tests, including the sieve, the evaluator, the limits and export determinism |
+| `npm run test:e2e` | Playwright: 393 cases across desktop Chrome, Pixel 7 and iPhone 14 WebKit, against marufov.com by default, with every Lab API call intercepted |
 | `npm run export:all` | Rebuild `public/artifacts/`, `public/demo/` and `public/lab-artifacts/` from committed evidence |
-| `npm run export:artifacts -- --check` / `npm run export:lab -- --check` | Validate without writing |
+| `npm run export:artifacts -- --check` / `npm run export:demo -- --check` / `npm run export:lab -- --check` | Validate without writing |
 | `npm run publish:artifacts` | Upload validated artifacts to Vercel Blob |
 | `npm run lab:agent -- --sandbox-only <candidate.py>` | Run one committed candidate through the microVM boundary, with no model in the loop |
 | `npm run lab:investigate -- --at <deployment>` | Start an owner investigation on a deployment |

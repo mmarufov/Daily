@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -100,6 +101,11 @@ describe('the committed lab export', () => {
       entries: { file: string; sha256: string; bytes: number }[]
     }
     expect(manifest.entries.map((e) => e.file).sort()).toEqual(files.sort())
+    for (const entry of manifest.entries) {
+      const data = readFileSync(join(DIR, entry.file))
+      expect(data.byteLength, entry.file).toBe(entry.bytes)
+      expect(createHash('sha256').update(data).digest('hex'), entry.file).toBe(entry.sha256)
+    }
   })
 })
 

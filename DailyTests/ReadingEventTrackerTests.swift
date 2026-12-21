@@ -73,4 +73,42 @@ final class ReadingEventTrackerTests: XCTestCase {
         tracker.logSkip(article: makeArticle())
         XCTAssertEqual(tracker.pendingEvents.count, 1, "a skip is not subject to the same floor")
     }
+
+    func testInterruptedReadCombinesVisibleIntervalsAndLogsOnlyOnce() {
+        let tracker = ReadingEventTracker(tokenProvider: { "a" }, submit: { _, _ in })
+        var visit = ReadingVisit(session: 1, now: 0)
+        let article = makeArticle()
+        visit.resume(article: article, now: 0)
+        visit.pause(now: 2.75, session: 1, tracker: tracker)
+        XCTAssertTrue(tracker.pendingEvents.isEmpty)
+        visit.resume(article: article, now: 120)
+        visit.pause(now: 122.5, session: 1, tracker: tracker)
+        visit.resume(article: article, now: 130)
+        visit.pause(now: 145, session: 1, tracker: tracker)
+        XCTAssertEqual(tracker.pendingEvents.map(\.durationSeconds), [5])
+        XCTAssertFalse(visit.shouldLogSkip(now: 123, session: 1))
+    }
+
+    func testDwellNeverCombinesAcrossDeliveryChangesOrSessions() {
+        let tracker = ReadingEventTracker(tokenProvider: { "b" }, submit: { _, _ in })
+        var visit = ReadingVisit(session: 1, now: 0)
+        var article = makeArticle()
+        visit.resume(article: article, now: 0)
+        visit.pause(now: 3, session: 1, tracker: tracker)
+        article.feedRequestID = UUID().uuidString
+        visit.resume(article: article, now: 3)
+        visit.pause(now: 6, session: 1, tracker: tracker)
+        visit.resume(article: article, now: 6)
+        visit.pause(now: 20, session: 2, tracker: tracker)
+        XCTAssertTrue(tracker.pendingEvents.isEmpty)
+        XCTAssertFalse(visit.shouldLogSkip(now: 7, session: 2))
+    }
+
+    func testQuickBackNeedsVisibleBodyAndEndsAtEightSeconds() {
+        var visit = ReadingVisit(session: 1, now: 0)
+        XCTAssertFalse(visit.shouldLogSkip(now: 2, session: 1))
+        visit.resume(article: makeArticle(), now: 1)
+        XCTAssertTrue(visit.shouldLogSkip(now: 2, session: 1))
+        XCTAssertFalse(visit.shouldLogSkip(now: 8, session: 1))
+    }
 }

@@ -189,6 +189,38 @@ class TestPrototypeRunner(unittest.TestCase):
             result = runner.build(PERSONA, pool, NOW)
         self.assertTrue(result.meta["global_pool_frozen"])
 
+    def test_scorecard_keys_include_reused_requests_and_exclude_other_runs(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from evals import run
+        from evals.openai_backend import client
+
+        cache = client()
+        prior = {"unrelated", "shared"}
+        runner = PrototypeRunner(backend="bm25", judge=False, events=False)
+        build = runner.build
+
+        def build_with_requests(*args):
+            cache.touched.update(("shared", "current"))
+            return build(*args)
+
+        with TemporaryDirectory() as folder, patch.object(cache, "touched", prior), \
+                patch.object(run, "get_runner", return_value=runner), \
+                patch.object(run, "load_snapshot", return_value={"articles": _pool(3), "built_at": NOW.isoformat()}), \
+                patch.object(run, "load_personas", return_value={"one": PERSONA}), \
+                patch.object(run, "load_events", return_value={"clusters": []}), \
+                patch.object(run, "load_labels", return_value={}), \
+                patch.object(runner, "build", side_effect=build_with_requests):
+            for write in (False, True):
+                report = run.evaluate("proto-bm25", "test", needles=False, verbose=False,
+                                      write=write, out_dir=Path(folder))
+                self.assertEqual(report["cache_keys"], ["current", "shared"])
+                if write:
+                    self.assertEqual(json.loads(Path(report["path"]).read_text())["cache_keys"], report["cache_keys"])
+            self.assertIs(cache.touched, prior)
+            self.assertEqual(prior, {"unrelated", "shared", "current"})
+
     def test_shared_preparation_added_to_system_totals_once(self):
         from evals import run
         runner = PrototypeRunner(backend="bm25", judge=False, events=False)

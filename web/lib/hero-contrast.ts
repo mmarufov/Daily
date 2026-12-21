@@ -34,7 +34,7 @@ export function mountHeroContrast(canvas: HTMLCanvasElement) {
 }
 
 function mountTextOverlap(canvas: HTMLCanvasElement, target: HTMLElement) {
-  const noop = { paint() {}, setReady(_ready: boolean) {}, destroy() {} }
+  const noop = { paint() {}, setReady() {}, destroy() {} }
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function' || typeof canvas.closest !== 'function'
     || typeof ResizeObserver !== 'function' || typeof IntersectionObserver !== 'function') return noop
   const scene = canvas.closest<HTMLElement>('.hero-scene')

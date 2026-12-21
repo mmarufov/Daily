@@ -138,3 +138,44 @@ final class ReadingEventTracker {
         pendingEvents = []
     }
 }
+
+/// One visit may include multiple visible intervals separated by scrolling or a sheet.
+/// A different body or delivery starts its own dwell count.
+struct ReadingVisit {
+    private let session: UInt64
+    private let openedAt: TimeInterval
+    private var visibleSince: TimeInterval?
+    private var displayed: NewsArticle?
+    private var accumulated: TimeInterval = 0
+    private var qualified = false
+
+    init(session: UInt64, now: TimeInterval) {
+        self.session = session
+        self.openedAt = now
+    }
+
+    mutating func resume(article: NewsArticle, now: TimeInterval) {
+        guard visibleSince == nil, !qualified else { return }
+        if let displayed, displayed.id != article.id || displayed.feedRequestID != article.feedRequestID
+            || displayed.readContentHash != article.readContentHash
+            || (article.readContentHash == nil && displayed.verifiedNativeBody != article.verifiedNativeBody) {
+            accumulated = 0
+        }
+        displayed = article
+        visibleSince = now
+    }
+
+    mutating func pause(now: TimeInterval, session: UInt64, tracker: ReadingEventTracker) {
+        guard let start = visibleSince, let displayed else { return }
+        visibleSince = nil
+        guard self.session == session else { return }
+        accumulated += max(0, now - start)
+        guard accumulated >= 5 else { return }
+        qualified = true
+        tracker.logRead(article: displayed, durationSeconds: Int(min(accumulated, 86_400)))
+    }
+
+    func shouldLogSkip(now: TimeInterval, session: UInt64) -> Bool {
+        self.session == session && displayed != nil && !qualified && now - openedAt < 8
+    }
+}

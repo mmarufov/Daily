@@ -1,27 +1,17 @@
-//
-//  TuneViewModel.swift
-//  Daily
-//
-//  Renamed from ChatViewModel. Drives the Tune surface: streaming turn
-//  orchestration + a live feed below the composer + DiffToast/Undo state.
-//
-//  Per DESIGN.md, no conversation bubbles are rendered — the streaming
-//  pipeline still runs (the backend produces a turn), but the UI consumes
-//  only `streamStatus`, `pendingDiff`, and the refreshed `articles` list.
-//
-
 import Foundation
 import Combine
 
 @MainActor
 final class TuneViewModel: ObservableObject {
-    // MARK: Existing chat state (preserved from ChatViewModel)
+    typealias StreamMessage = (String, StreamMessageRequest, String) async throws -> AsyncThrowingStream<StreamingEvent, Error>
+    private let authService: AuthService
+    private let backendService = BackendService.shared
+    private let streamMessage: StreamMessage
+    private var discussionEpoch: UInt64 = 0
 
-    @Published var threads: [ChatThread] = []
     @Published var currentThread: ChatThread?
     @Published var turns: [ChatTurn] = []
     @Published var inputText: String = ""
-    @Published var isLoadingHome: Bool = false
     @Published var isPreparingThread: Bool = false
     @Published var isStreaming: Bool = false
     @Published var streamStatus: String?
@@ -33,130 +23,67 @@ final class TuneViewModel: ObservableObject {
     private var readerSubscriptions = Set<AnyCancellable>()
     private var feedEpoch: UInt64 = 0
 
-    init() {
-        authService.$currentUser.dropFirst().sink { [weak self] _ in
+    init(
+        authService: AuthService? = nil,
+        streamMessage: @escaping StreamMessage = { id, request, token in
+            try await BackendService.shared.streamChatMessage(threadID: id, request: request, accessToken: token)
+        }
+    ) {
+        self.authService = authService ?? .shared
+        self.streamMessage = streamMessage
+        self.authService.$currentUser.dropFirst().sink { [weak self] _ in
             guard let self else { return }
             self.readerProposal = nil
             self.proposalMutation = nil
-            self.inputText = ""
             self.articles = []
-            self.turns = []
-            self.threads = []
-            self.currentThread = nil
+            self.goHome()
+            self.isLoadingFeed = false
+            self.showSuggestedChips = true
             self.committedSummary = nil
             self.hasLoadedInitialFeed = false
-            self.hasLoadedHome = false
             self.feedEpoch &+= 1
         }.store(in: &readerSubscriptions)
         NotificationCenter.default.publisher(for: .readerPreferencesCommitted)
+            .merge(with: NotificationCenter.default.publisher(for: .preferencesChanged))
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.feedEpoch &+= 1
-                self?.articles = []
-                Task { await self?.refreshLiveFeed() }
+                guard let self, self.currentThread == nil, self.hasLoadedInitialFeed || self.isLoadingFeed else { return }
+                self.feedEpoch &+= 1
+                self.articles = []
+                Task { [weak self] in await self?.refreshLiveFeed() }
             }.store(in: &readerSubscriptions)
     }
 
-    // MARK: New Tune state (Phase 4)
-
-    /// Live feed shown below the composer. Populated by `loadInitialFeed()`
-    /// and refreshed after every streaming turn completes.
     @Published var articles: [NewsArticle] = []
-
-    /// Set when a `.weightDiff` event arrives. Drives `DiffToast`. Auto-cleared
-    /// after 2.3s (slide 200ms + hold 2000ms + fade 300ms).
-    @Published var pendingDiff: WeightDiffPayload?
-
-    /// Held for 10 minutes after a diff toast clears. Drives the UndoPill.
-    /// Tapping invokes `tapUndo()` which is a no-op until the backend ships
-    /// an Undo endpoint.
-    @Published var persistedUndo: PersistedUndo?
-
-    /// Hides the suggested-prompt chips after the first turn.
-    @Published var showSuggestedChips: Bool = true
-
-    @Published var isLoadingFeed: Bool = false
-
-    // MARK: Private
-
-    private let backendService = BackendService.shared
-    private let authService = AuthService.shared
-    private var hasLoadedHome = false
+    @Published var showSuggestedChips = true
+    @Published var isLoadingFeed = false
     private var hasLoadedInitialFeed = false
-    private var diffToastTask: Task<Void, Never>?
-    private var undoExpiryTask: Task<Void, Never>?
 
-    private static let diffToastDurationSeconds: Double = 2.3
-    private static let undoPillDurationSeconds: Double = 600  // 10 minutes
-
-    var todayThread: ChatThread? {
-        threads.first(where: { $0.kind == .today })
-    }
-
-    var recentThreads: [ChatThread] {
-        threads.filter { $0.kind != .today }
-    }
-
-    var homeIntents: [ChatIntent] {
-        ChatIntent.homeIntents
-    }
-
-    var threadIntents: [ChatIntent] {
-        currentThread?.kind == .article ? ChatIntent.articleIntents : []
-    }
-
-    /// Default streaming label when the backend hasn't pushed a `.status` yet.
     var displayedStreamStatus: String {
-        if let streamStatus, !streamStatus.isEmpty {
-            return streamStatus
-        }
-        return "Reading your feed…"
-    }
-
-    // MARK: - Loading
-
-    func loadHomeIfNeeded() async {
-        guard !hasLoadedHome else { return }
-        await refreshHome()
-        hasLoadedHome = true
+        if let streamStatus, !streamStatus.isEmpty { return streamStatus }
+        return currentThread == nil ? "Reading your feed…" : "Reading this story…"
     }
 
     func loadInitialFeed() async {
-        guard !hasLoadedInitialFeed else { return }
+        guard currentThread == nil, !hasLoadedInitialFeed else { return }
         await refreshLiveFeed()
     }
 
-    func refreshHome() async {
-        guard let token = authService.getAccessToken() else {
-            errorMessage = "Authentication required"
-            return
-        }
-
-        isLoadingHome = true
-        errorMessage = nil
-
-        do {
-            _ = try await ensureTodayThread(accessToken: token)
-            threads = try await backendService.fetchChatThreads(accessToken: token)
-            isLoadingHome = false
-        } catch {
-            isLoadingHome = false
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    private func refreshLiveFeed() async {
-        guard let token = authService.getAccessToken() else { return }
+    func refreshLiveFeed() async {
+        guard currentThread == nil, let token = authService.getAccessToken() else { return }
         let session = authService.sessionGeneration
         feedEpoch &+= 1
         let requestEpoch = feedEpoch
         isLoadingFeed = true
-        defer { isLoadingFeed = false }
+        errorMessage = nil
+        defer { if requestEpoch == feedEpoch { isLoadingFeed = false } }
         do {
             let response = try await backendService.refreshFeedStatus(accessToken: token, limit: 20)
             guard session == authService.sessionGeneration, requestEpoch == feedEpoch else { return }
-            if response.status == .ready { articles = response.articles }
-            hasLoadedInitialFeed = true
+            if response.status == .ready {
+                articles = response.articles
+                hasLoadedInitialFeed = true
+            }
             if response.status == .needsReaderReview {
                 articles = []
                 errorMessage = "Review your imported interests in Personalization settings to continue."
@@ -164,110 +91,81 @@ final class TuneViewModel: ObservableObject {
                 errorMessage = "Your feed is not ready yet. Try refreshing again shortly."
             }
         } catch {
-            // Silent — leave the existing list in place. The composer remains usable.
+            guard !Task.isCancelled, requestEpoch == feedEpoch, session == authService.sessionGeneration else { return }
+            errorMessage = "Couldn’t update the feed preview. Pull down to retry."
         }
     }
 
     // MARK: - Threads
 
-    func openThread(_ thread: ChatThread) async {
-        guard let token = authService.getAccessToken() else {
-            errorMessage = "Authentication required"
-            return
-        }
-
-        isPreparingThread = true
-        errorMessage = nil
-
-        do {
-            let detail = try await backendService.fetchChatThread(id: thread.id, accessToken: token)
-            currentThread = detail.thread
-            turns = detail.messages
-            isPreparingThread = false
-        } catch {
-            isPreparingThread = false
-            errorMessage = error.localizedDescription
-        }
-    }
-
     func goHome() {
+        discussionEpoch &+= 1
         currentThread = nil
         turns = []
+        inputText = ""
+        isStreaming = false
+        isPreparingThread = false
         streamStatus = nil
         errorMessage = nil
     }
 
-    func startArticleDiscussion(_ article: NewsArticle) async {
+    @discardableResult
+    func startArticleDiscussion(_ article: NewsArticle) async -> Bool {
+        guard !isPreparingThread, !isStreaming else { return false }
         guard let token = authService.getAccessToken() else {
-            errorMessage = "Authentication required"
-            return
+            errorMessage = "Sign in to discuss this story."
+            return false
         }
 
+        goHome()
+        cancelReaderProposal()
+        committedSummary = nil
+        let session = authService.sessionGeneration
+        let epoch = discussionEpoch
         isPreparingThread = true
-        errorMessage = nil
+        defer { if epoch == discussionEpoch { isPreparingThread = false } }
 
         do {
             let thread = try await backendService.createChatThread(
-                CreateThreadRequest(
-                    kind: .article,
-                    title: article.title,
-                    articleID: article.id,
-                    articleTitle: article.title,
-                    localDay: nil
-                ),
+                CreateThreadRequest(kind: .article, title: article.title, articleID: article.id,
+                                    articleTitle: article.title, localDay: nil),
                 accessToken: token
             )
-            threads = upsertThread(thread)
-            await openThread(thread)
+            guard session == authService.sessionGeneration, epoch == discussionEpoch else { return false }
+            let detail = try await backendService.fetchChatThread(id: thread.id, accessToken: token)
+            guard session == authService.sessionGeneration, epoch == discussionEpoch else { return false }
+            guard detail.thread.id == thread.id, detail.thread.articleID == article.id else {
+                throw URLError(.cannotParseResponse)
+            }
+            currentThread = detail.thread
+            turns = detail.messages
+            return true
         } catch {
-            isPreparingThread = false
-            errorMessage = error.localizedDescription
+            guard session == authService.sessionGeneration, epoch == discussionEpoch else { return false }
+            errorMessage = "Couldn’t open this discussion. Please try again."
+            return false
         }
     }
 
-    // MARK: - Sending
-
     func sendComposerMessage() async {
         let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-
+        guard !text.isEmpty, !isStreaming, !isPreparingThread else { return }
         inputText = ""
-        showSuggestedChips = false
-        await prepareReaderProposal(text)
-    }
-
-    func sendIntent(_ intent: ChatIntent) async {
-        showSuggestedChips = false
-        await sendMessage(content: intent.requestText, intent: intent)
-    }
-
-    func retryLastUserPrompt() async {
-        guard let lastUser = turns.last(where: { $0.isUser }) else { return }
-        inputText = lastUser.plainText
-        await sendComposerMessage()
-    }
-
-    func regenerateLastResponse() async {
-        guard let lastUser = turns.last(where: { $0.isUser }) else { return }
-        await sendMessage(content: lastUser.plainText, intent: nil)
-    }
-
-    // MARK: - DiffToast / Undo
-
-    func dismissDiffToast() {
-        pendingDiff = nil
-        persistedUndo = nil
-    }
-
-    func tapUndo() async {
-        // No Undo is advertised until a version-safe reverse mutation exists.
-        persistedUndo = nil
-        undoExpiryTask?.cancel()
+        if let thread = currentThread {
+            await sendQuestion(text, in: thread)
+        } else {
+            showSuggestedChips = false
+            await prepareReaderProposal(text)
+        }
     }
 
     private func prepareReaderProposal(_ text: String) async {
         guard !isStreaming else { return }
-        guard let token = authService.getAccessToken() else { errorMessage = ReaderClientError.authenticationRequired.localizedDescription; return }
+        guard let token = authService.getAccessToken() else {
+            inputText = text
+            errorMessage = ReaderClientError.authenticationRequired.localizedDescription
+            return
+        }
         let session = authService.sessionGeneration
         isStreaming = true
         streamStatus = "Preparing a change for your review…"
@@ -290,7 +188,7 @@ final class TuneViewModel: ObservableObject {
             proposalMutation = ReaderMutation(baseGeneration: proposal.baseGeneration, baseRevision: proposal.baseRevision, patch: proposal.patch)
         } catch {
             guard session == authService.sessionGeneration else { return }
-            inputText = text
+            if inputText.isEmpty { inputText = text }
             errorMessage = error.localizedDescription
         }
     }
@@ -318,141 +216,56 @@ final class TuneViewModel: ObservableObject {
         }
     }
 
-    private func scheduleDiffToastDismiss() {
-        diffToastTask?.cancel()
-        diffToastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.diffToastDurationSeconds))
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                self?.dismissDiffToast()
-            }
-        }
-    }
-
-    private func scheduleUndoExpiry(for undo: PersistedUndo) {
-        undoExpiryTask?.cancel()
-        undoExpiryTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.undoPillDurationSeconds))
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                if self?.persistedUndo?.id == undo.id {
-                    self?.persistedUndo = nil
-                }
-            }
-        }
-    }
-
-    // MARK: - Streaming
-
-    private func sendMessage(content: String, intent: ChatIntent?) async {
+    private func sendQuestion(_ text: String, in thread: ChatThread) async {
         guard let token = authService.getAccessToken() else {
-            errorMessage = "Authentication required"
+            errorMessage = "Sign in to discuss this story."
+            inputText = text
             return
         }
-
-        do {
-            let thread = try await ensureThreadForSending(accessToken: token, intent: intent)
-            currentThread = thread
-
-            let optimisticUser = ChatTurn.optimisticUser(threadID: thread.id, text: content)
-            let optimisticAssistant = ChatTurn.optimisticAssistant(threadID: thread.id)
-            turns.append(optimisticUser)
-            turns.append(optimisticAssistant)
-
-            isStreaming = true
-            streamStatus = nil  // displayedStreamStatus falls back to "Reading your feed…"
-            errorMessage = nil
-
-            let stream = try await backendService.streamChatMessage(
-                threadID: thread.id,
-                request: StreamMessageRequest(content: content, intent: intent?.rawValue),
-                accessToken: token
-            )
-
-            for try await event in stream {
-                handle(event: event, optimisticAssistantID: optimisticAssistant.id)
+        let session = authService.sessionGeneration
+        let epoch = discussionEpoch
+        let question = ChatTurn.optimisticUser(threadID: thread.id, text: text)
+        let answer = ChatTurn.optimisticAssistant(threadID: thread.id)
+        turns.append(contentsOf: [question, answer])
+        isStreaming = true
+        errorMessage = nil
+        defer {
+            if discussionEpoch == epoch {
+                isStreaming = false
+                streamStatus = nil
             }
-
-            isStreaming = false
-            streamStatus = nil
-            try await refreshCurrentThread(accessToken: token)
-            threads = try await backendService.fetchChatThreads(accessToken: token)
-
-            // Tune surface: refresh the live feed so the user sees the new edition
-            // immediately, regardless of whether a weight-diff event arrived.
-            await refreshLiveFeed()
-        } catch {
-            isStreaming = false
-            streamStatus = nil
-            errorMessage = error.localizedDescription
-            if let token = authService.getAccessToken() {
-                try? await refreshCurrentThread(accessToken: token)
-                if let refreshedThreads = try? await backendService.fetchChatThreads(accessToken: token) {
-                    threads = refreshedThreads
+        }
+        do {
+            let stream = try await streamMessage(thread.id, .init(content: text, intent: nil), token)
+            for try await event in stream {
+                guard session == authService.sessionGeneration, epoch == discussionEpoch else { return }
+                switch event {
+                case .error: throw URLError(.badServerResponse)
+                case .done(let payload):
+                    guard payload.message.threadID == currentThread?.id else { throw URLError(.cannotParseResponse) }
+                    handle(event: event, optimisticAssistantID: answer.id)
+                    return
+                default:
+                    handle(event: event, optimisticAssistantID: answer.id)
                 }
             }
+            throw URLError(.networkConnectionLost)
+        } catch {
+            guard session == authService.sessionGeneration, epoch == discussionEpoch else { return }
+            turns.removeAll { $0.id == answer.id || $0.id == question.id }
+            if inputText.isEmpty { inputText = text }
+            errorMessage = (error as NSError).code == 409
+                ? "Review your preferences before discussing this story."
+                : "Couldn’t finish the answer. Please try again."
         }
-    }
-
-    private func ensureThreadForSending(
-        accessToken: String,
-        intent: ChatIntent?
-    ) async throws -> ChatThread {
-        if let currentThread {
-            return currentThread
-        }
-
-        if intent?.group == .home {
-            let thread = try await ensureTodayThread(accessToken: accessToken)
-            threads = upsertThread(thread)
-            return thread
-        }
-
-        let thread = try await backendService.createChatThread(
-            CreateThreadRequest(
-                kind: .manual,
-                title: nil,
-                articleID: nil,
-                articleTitle: nil,
-                localDay: nil
-            ),
-            accessToken: accessToken
-        )
-        threads = upsertThread(thread)
-        return thread
-    }
-
-    private func ensureTodayThread(accessToken: String) async throws -> ChatThread {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-
-        let thread = try await backendService.createChatThread(
-            CreateThreadRequest(
-                kind: .today,
-                title: "Today",
-                articleID: nil,
-                articleTitle: nil,
-                localDay: formatter.string(from: Date())
-            ),
-            accessToken: accessToken
-        )
-        return thread
-    }
-
-    private func refreshCurrentThread(accessToken: String) async throws {
-        guard let currentThread else { return }
-        let detail = try await backendService.fetchChatThread(id: currentThread.id, accessToken: accessToken)
-        self.currentThread = detail.thread
-        self.turns = detail.messages
     }
 
     private func handle(event: StreamingEvent, optimisticAssistantID: String) {
         switch event {
         case .meta(let payload):
+            // A general news question can be routed to a separate chat by the server.
+            if payload.thread.id != currentThread?.id { turns = Array(turns.suffix(2)) }
             currentThread = payload.thread
-            threads = upsertThread(payload.thread)
         case .status(let payload):
             streamStatus = payload.label
         case .sectionOpen(let payload):
@@ -481,11 +294,8 @@ final class TuneViewModel: ObservableObject {
             if let index = turns.firstIndex(where: { $0.id == optimisticAssistantID }) {
                 turns[index] = payload.message
             }
-        case .error(let payload):
-            errorMessage = payload.detail
-        case .weightDiff(let payload):
-            pendingDiff = payload
-            scheduleDiffToastDismiss()
+        case .error, .weightDiff:
+            break
         }
     }
 
@@ -538,20 +348,6 @@ final class TuneViewModel: ObservableObject {
     private func mutateAssistantTurn(id: String, _ mutate: (inout ChatTurn) -> Void) {
         guard let index = turns.firstIndex(where: { $0.id == id }) else { return }
         mutate(&turns[index])
-    }
-
-    private func upsertThread(_ thread: ChatThread) -> [ChatThread] {
-        var updated = threads
-        if let index = updated.firstIndex(where: { $0.id == thread.id }) {
-            updated[index] = thread
-        } else {
-            updated.insert(thread, at: 0)
-        }
-        return updated.sorted { lhs, rhs in
-            if lhs.kind == .today && rhs.kind != .today { return true }
-            if lhs.kind != .today && rhs.kind == .today { return false }
-            return (lhs.updatedAt ?? .distantPast) > (rhs.updatedAt ?? .distantPast)
-        }
     }
 
     private func streamingBlockID(index: Int) -> String {

@@ -331,9 +331,10 @@ struct ChatBackgroundView: View {
 // MARK: - Hairline Divider
 
 struct HairlineDivider: View {
+    @Environment(\.displayScale) private var displayScale
     var body: some View {
         Rectangle()
             .fill(Color(.separator))
-            .frame(height: 1 / UIScreen.main.scale)
+            .frame(height: 1 / displayScale)
     }
 }

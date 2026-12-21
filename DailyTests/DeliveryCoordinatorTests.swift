@@ -1,4 +1,5 @@
 import XCTest
+import DailyAPI
 @testable import Daily
 
 @MainActor
@@ -50,6 +51,46 @@ final class DeliveryCoordinatorTests: XCTestCase {
         XCTAssertNil(model.articles.first?.deliveryReceipt)
         XCTAssertEqual(model.editionPublishedAt, now)
     }
+    func testGeneratedAuthenticationFailureClearsSavedFeedAndEndsOnlyCurrentSession() async {
+        let ready = response()
+        var dependency = deps(fetch: { _ in throw DailyAPIError.unauthorized(detail: "expired") })
+        dependency.load = { _ in .saved(CachedEdition(version: 1, ownerNamespace: "owner",
+            articles: ready.articles, delivery: ready.delivery, receivedAt: self.now)) }
+        var signOuts = 0
+        dependency.signOut = { signOuts += 1 }
+        let model = NewsViewModel(dependencies: dependency, startsAutomatically: false)
+        await model.loadFeed()
+        XCTAssertEqual(signOuts, 1)
+        XCTAssertTrue(model.articles.isEmpty)
+        XCTAssertFalse(model.isSavedEdition)
+        XCTAssertTrue(ArticleReaderModel.isAuthenticationFailure(DailyAPIError.undocumented(statusCode: 403)))
+        XCTAssertFalse(ArticleReaderModel.isAuthenticationFailure(DailyAPIError.undocumented(statusCode: 500)))
+    }
+    func testUnavailableResponseDemotesPreviousEditionAndRemovesReceipts() async {
+        var next = response()
+        let model = NewsViewModel(dependencies: deps(fetch: { _ in next }), startsAutomatically: false)
+        await model.loadFeed()
+        XCTAssertTrue(model.canAttributeImpressions)
+        next = BackendService.FeedResponse(status: .unavailable, articles: [], feedRequestId: nil,
+            articleCount: nil, qualityMet: nil, buildTimeSeconds: nil, profileSpecificity: nil)
+        await model.refreshFeed()
+        XCTAssertTrue(model.isSavedEdition)
+        XCTAssertFalse(model.canAttributeImpressions)
+        XCTAssertNil(model.articles.first?.deliveryReceipt)
+        XCTAssertNotNil(model.errorMessage)
+    }
+
+    func testRejectedInitialEditionReportsFailureWithoutClaimingASavedCopy() async {
+        let ready = response()
+        var dependency = deps(fetch: { _ in ready })
+        dependency.store = { _, _, _, _ in .ignoredInvalid }
+        let model = NewsViewModel(dependencies: dependency, startsAutomatically: false)
+        await model.loadFeed()
+        XCTAssertFalse(model.isSavedEdition)
+        XCTAssertNil(model.deliveryStatusLabel)
+        XCTAssertNotNil(model.errorMessage)
+    }
+
     func testLateResponseCannotReplaceNewerRefresh() async {
         var continuation: CheckedContinuation<BackendService.FeedResponse, Error>?
         var calls = 0

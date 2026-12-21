@@ -71,12 +71,19 @@ class FakeRedis implements LimitStore {
         const min = args[0] === '-inf' ? -Infinity : Number(args[0])
         const max = Number(args[1])
         let removed = 0
-        for (const [m, s] of z) if (s >= min && s <= max) (z.delete(m), (removed += 1))
+        for (const [m, s] of z) {
+          if (s >= min && s <= max) {
+            z.delete(m)
+            removed += 1
+          }
+        }
         return removed
       }
       case 'ZADD': {
         const z = this.zset(key)
+        const mode = args[0] === 'XX' || args[0] === 'NX' ? args.shift() : undefined
         const fresh = !z.has(args[1] as string)
+        if ((mode === 'XX' && fresh) || (mode === 'NX' && !fresh)) return 0
         z.set(args[1] as string, Number(args[0]))
         return fresh ? 1 : 0
       }
@@ -85,7 +92,7 @@ class FakeRedis implements LimitStore {
       case 'ZRANGE': {
         const sorted = [...this.zset(key)].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
         const [lo, hi] = [Number(args[0]), Number(args[1])]
-        return sorted.slice(lo, hi + 1).flatMap(([m, s]) => [m, String(s)])
+        return sorted.slice(lo, hi === -1 ? undefined : hi + 1).flatMap(([m, s]) => [m, String(s)])
       }
       case 'ZREM':
         return this.zset(key).delete(args[0] as string) ? 1 : 0
@@ -164,7 +171,8 @@ function harness(options: { store?: boolean; env?: Record<string, string> } = {}
   }
 }
 
-const runsToday = (h: ReturnType<typeof harness>) => Number(h.redis.strings.get('lab:public:runs:2026-10-01') ?? '0')
+const LEDGER = 'lab:public:ledger:2026-10-01'
+const runsToday = (h: ReturnType<typeof harness>) => h.redis.zsets.get(LEDGER)?.size ?? 0
 
 /* ----------------------------------------------------------- tests --- */
 
@@ -301,7 +309,45 @@ describe('per UTC day: 50 runs, and 20 minutes of metered microVM CPU', () => {
     const h = harness()
     await h.post('192.0.2.1')
     await h.finish(h.started[0] as WorkflowInput, 3_412)
-    expect(h.redis.strings.get('lab:public:cpu:2026-10-01')).toBe('3412')
+    expect(h.redis.zsets.get(LEDGER)?.get(h.started[0]!.slot)).toBe(3_412)
+  })
+
+  it('reserves the worst case before starting, even on concurrent requests', async () => {
+    const h = harness()
+    const key = 'lab:public:cpu:2026-10-01'
+    h.redis.strings.set(key, String(PUBLIC_RUN_LIMITS.cpu_ms_per_day - UNMETERED_RUN_CPU_MS - 1_000))
+    const burst = await Promise.all([h.post('192.0.2.1'), h.post('192.0.2.2')])
+    expect(burst.map(r => r.status).sort()).toEqual([202, 429])
+    expect(burst.find(r => r.status === 429)?.body.limit).toBe('daily-cpu')
+    expect(h.started).toHaveLength(1)
+    await h.finish(h.started[0]!, 1_000)
+    await h.finish(h.started[0]!, 1_000)
+    expect((await h.post('192.0.2.3')).status).toBe(202)
+    expect(runsToday(h)).toBe(2)
+  })
+
+  it('counts an abandoned slot at worst case even after its concurrency lease expires', async () => {
+    const h = harness()
+    h.redis.strings.set('lab:public:cpu:2026-10-01', String(PUBLIC_RUN_LIMITS.cpu_ms_per_day - UNMETERED_RUN_CPU_MS))
+    expect((await h.post('192.0.2.1')).status).toBe(202)
+    h.at(T0 + HOUR)
+    expect((await h.post('192.0.2.2')).status).toBe(429)
+    expect(runsToday(h)).toBe(1)
+  })
+
+  it('uses distinct run ids for starts in the same millisecond', async () => {
+    const h = harness()
+    await Promise.all([h.post('192.0.2.1'), h.post('192.0.2.2')])
+    expect(new Set(h.started.map(run => run.run_id)).size).toBe(2)
+  })
+
+  it('ignores duplicate cleanup after the billing day has expired', async () => {
+    const h = harness()
+    await h.post('192.0.2.1')
+    h.at(T0 + 49 * HOUR)
+    await h.finish(h.started[0]!)
+    expect(runsToday(h)).toBe(0)
+    expect(h.redis.strings.has('lab:public:cpu:2026-10-01')).toBe(false)
   })
 })
 
@@ -407,6 +453,13 @@ describe('fails closed', () => {
     expect(h.started).toHaveLength(0)
   })
 
+  it('rejects malformed totals and starts no workflow', async () => {
+    const h = harness()
+    h.redis.strings.set('lab:public:cpu:2026-10-01', 'invalid')
+    expect((await h.post('192.0.2.1')).status).toBe(503)
+    expect(h.started).toHaveLength(0)
+  })
+
   it('refuses an oversized or out-of-scope source before touching a counter', async () => {
     const h = harness()
     const tooLong = await h.post('192.0.2.1', { source: 'x'.repeat(MAX_SOURCE_BYTES + 1) })
@@ -457,6 +510,13 @@ describe('the Upstash store', () => {
     expect(calls[0]?.url).toBe('https://x.upstash.io/multi-exec')
     expect((calls[0]?.init.headers as Record<string, string>).authorization).toBe('Bearer t0ken')
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual([['INCR', 'k'], ['ZRANGE', 'z', '0', '0', 'WITHSCORES'], ['GET', 'g']])
+  })
+
+  it('rejects missing transaction results instead of treating them as empty counters', async () => {
+    const invalid = (async () => Response.json([{}])) as unknown as typeof fetch
+    await expect(
+      upstashStore({ KV_REST_API_URL: 'https://x', KV_REST_API_TOKEN: 't' }, invalid)?.exec([['GET', 'key']]),
+    ).rejects.toThrow(/result/)
   })
 
   it('throws on a refused command or a failed response, so the route fails closed', async () => {

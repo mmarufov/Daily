@@ -1,0 +1,23 @@
+# Only the operations this app actually calls through the generated client.
+# `main.py` has 41 of them; generating all 41 would mean carrying types for a
+# surface nobody reads, and regenerating it on every build.
+generate:
+  - types
+  - client
+
+# The schema types are the public surface, re-exported under readable names by
+# `DailyAPIClient.swift`. The alternative, keeping them internal behind a
+# hand-written mirror, would mean maintaining a second copy of 29 article
+# fields whose only job is to be identical to the first.
+#
+# Letting a schema change reach `BackendService.swift` as a compile error is
+# the feature, not a leak.
+accessModifier: public
+
+# `getUserPreferences` rather than `get_user_preferences`.
+namingStrategy: idiomatic
+
+filter:
+  paths:
+    - /feed
+    - /user/preferences

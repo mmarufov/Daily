@@ -147,10 +147,11 @@ class _FallbackService:
 
 
 class ProductionRunner:
-    def __init__(self, mode: Literal["llm", "fallback"] = "llm", limit: int = 50, k: int = 12,
+    def __init__(self, mode: Literal["llm", "fallback", "keyed"] = "llm", limit: int = 50, k: int = 12,
                  model: str = "gpt-4o-mini"):
         self.mode, self.limit, self.k, self.model = mode, limit, k, model
         self.name = f"prod-{mode}"
+        self.protocol = "production-feed-keyed-v1" if mode == "keyed" else "production-feed-v1"
 
     def _service(self):
         if self.mode == "fallback":
@@ -165,6 +166,7 @@ class ProductionRunner:
         svc.client = client()
         svc.model = self.model
         svc.scoring_model = self.model
+        svc.keyed_scoring = self.mode == "keyed"
         return svc
 
     def build(self, persona: dict, pool: list[dict], frozen_now: datetime) -> BuildResult:
@@ -212,6 +214,8 @@ class ProductionRunner:
 
         async def w_score(batch, *a, **kw):
             res = await o_score(batch, *a, **kw)
+            if self.mode == "keyed" and any(row["reason"] in feed_service._FALLBACK_REASONS for row in res):
+                raise ValueError("A fallback batch cannot certify prod-keyed")
             for c, r in zip(batch, res):
                 i = sid.get(c["id"], c["id"])
                 tr.reach(i, "scored", score=float(r.get("score", 0.0)), reason=str(r.get("reason", "")))
@@ -459,6 +463,8 @@ class HistoricalS0PrototypeRunner(PrototypeRunner):
 def get_runner(name: str, **kw) -> FeedSystem:
     if name == "prod":
         return ProductionRunner(mode="llm", **kw)
+    if name == "prod-keyed":
+        return ProductionRunner(mode="keyed", **kw)
     if name == "prod-fallback":
         return ProductionRunner(mode="fallback", **kw)
     if name == "proto":

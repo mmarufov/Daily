@@ -12,6 +12,7 @@ import SwiftUI
 struct TuneComposer: View {
     @Binding var text: String
     var isStreaming: Bool = false
+    var isDiscussion = false
     var onSend: () -> Void
 
     @FocusState private var isFocused: Bool
@@ -32,7 +33,7 @@ struct TuneComposer: View {
     private var inputField: some View {
         ZStack(alignment: .topLeading) {
             if text.isEmpty {
-                Text("Tell me what to read more or less of.")
+                Text(isDiscussion ? "Ask a question…" : "Tell me what to read more or less of.")
                     .font(AppTypography.composer)
                     .italic()
                     .foregroundStyle(EditionPalette.ink60)
@@ -46,6 +47,7 @@ struct TuneComposer: View {
                 .lineLimit(1...4)
                 .padding(.horizontal, AppSpacing.smLg)
                 .padding(.vertical, AppSpacing.sm)
+                .accessibilityLabel(isDiscussion ? "Question" : "Tuning instruction")
                 .focused($isFocused)
                 .onSubmit { onSend() }
         }
@@ -75,7 +77,7 @@ struct TuneComposer: View {
         }
         .disabled(sendDisabled)
         .opacity(sendDisabled ? 0.5 : 1.0)
-        .accessibilityLabel("Send tuning instruction")
+        .accessibilityLabel(isDiscussion ? "Send question" : "Send tuning instruction")
     }
 }
 

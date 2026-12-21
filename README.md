@@ -50,7 +50,7 @@ The repository holds about 99,000 lines of first-party Python, TypeScript, Swift
 - **Agent benchmark.** 31 budgeted agent investigations by GPT-4.1, GPT-5 mini and Kimi K2 worked on the parser through the Vercel AI Gateway, for $0.78 in total. Their 8 proposals faced the same scope gate, microVM and evaluator as a human submission, and 2 were accepted for review.
 - **Correctness under concurrency.** The server uses PostgreSQL leases with version tokens, compare-and-set publication and per-reader monotonic sequencing. The app fences feed and reader work by operation and account, so a late response cannot replace a newer edition or cross an account boundary.
 - **Hardened fetching.** Every live fetch of an untrusted URL goes through [`safe_http`](backend/app/services/safe_http.py), which requires every DNS answer to be public, connects to the validated address, revalidates each redirect and caps the response at 2 MB.
-- **Tested in depth.** More than 2,900 backend tests, 330 web unit tests, 90 Playwright tests in three browser projects and 150 iOS tests. CI provisions PostgreSQL 16 with pgvector 0.8.0 and fails when a required database suite is skipped.
+- **Tested in depth.** 3,080 backend tests, 379 web unit tests, 393 Playwright cases across three browser projects and 186 iOS tests. CI provisions PostgreSQL 16 with pgvector 0.8.0 and fails when a required database suite is skipped.
 
 ## Daily Lab
 
@@ -118,6 +118,8 @@ The fault matrix below was committed at `9cf217e` on 2026-09-30, one hour after 
 
 A tenth control changes the scorer's requests upstream. It makes no network call and raises 90 cache misses that the application catches and hides; the gate counts them and fails the run. [Matrix](backend/evals/results/degradation-matrix.json) · [Methodology](backend/evals/README.md) · [Gate tests](backend/tests/test_eval_degradation.py)
 
+The [December audit](docs/notes/project-audit-2026-12-21.md) reports the absolute quality targets and the effect of discarding short batches. The default feed scorer still associates verdicts by position. The [ID-based scorer](backend/app/services/keyed_scoring.py) remains disabled until it has its own reviewed recordings.
+
 ## Architecture
 
 <picture>
@@ -168,14 +170,21 @@ if len(ids) != len(set(ids)) or set(ids) != set(packs):
 
 **Without setup.** Run a parser in [Daily Lab](https://marufov.com/lab), compare runs in the [evidence explorer](https://marufov.com/evidence), or read a [recorded edition](https://marufov.com/reader).
 
-**iOS app.** Xcode 26 or later and an iOS 26 simulator.
+**iOS app.** Xcode 26 or later and an iOS 26 or newer simulator.
 
 ```bash
 git clone https://github.com/mmarufov/Daily.git && cd Daily
 open Daily.xcodeproj
 ```
 
-Run the `Daily` scheme. [AppConfig.swift](Daily/AppConfig.swift) points at the hosted backend, and the `DAILY_BACKEND_URL` Info.plist key overrides it. A device build needs your signing team.
+Run the `Daily` scheme. [AppConfig.swift](Daily/AppConfig.swift) points at the hosted backend, and the `DAILY_BACKEND_URL` Info.plist key overrides it. A device build needs your signing team. For a separate deployment, set `GOOGLE_CLIENT_ID` to the native Google client ID and `APPLE_CLIENT_ID` to the bundle identifier on the backend.
+
+Run `bash scripts/setup.sh` from the repository root to install backend and test dependencies and verify the generated client input. Existing workspace settings are preserved. Check the API contract and generated Swift client independently with the following commands.
+
+```bash
+backend/venv/bin/python backend/scripts/export_openapi.py --check
+swift test --package-path DailyAPI
+```
 
 **Evaluation and Lab contract.** Python 3.12, with no provider key and no database.
 
@@ -196,7 +205,13 @@ python -m pytest tests/test_lab_contract.py -q
 ```bash
 cd web
 npm ci
-npm run dev          # http://localhost:3000
+npm run lint
+npm run typecheck
+npm test
+npm run export:artifacts -- --check
+npm run export:demo -- --check
+npm run export:lab -- --check
+npm run build
 ```
 
 Backend deployment settings live in [fly.toml](backend/fly.toml) and [.env.example](backend/.env.example). Web configuration and every command are in the [web README](web/README.md).
@@ -205,10 +220,11 @@ Backend deployment settings live in [fly.toml](backend/fly.toml) and [.env.examp
 
 | Suite | Tests | Runs in |
 |---|---|---|
-| Backend, pytest | 2,900+, including an exhaustive 720-ordering permutation suite | CI on every pull request, offline; 180 database tests against PostgreSQL 16 and pgvector 0.8.0 |
-| Web unit, Vitest | 330+ | CI |
-| Web end-to-end, Playwright | 90+ tests in 3 projects: desktop Chrome, Pixel 7, iPhone 14 WebKit | Against marufov.com, with every Lab API call intercepted |
-| iOS, XCTest | 150 | Xcode, `Daily` test action |
+| Backend, pytest | 3,080, including an exhaustive 720-ordering permutation suite | CI on every pull request, offline; 209 database tests against PostgreSQL 16 and pgvector 0.8.0 |
+| Web unit, Vitest | 379 | CI |
+| Web end-to-end, Playwright | 393 cases across 3 projects, desktop Chrome, Pixel 7, iPhone 14 WebKit | Against marufov.com, with every Lab API call intercepted |
+| DailyAPI, Swift Package Manager | 18 | `swift test --package-path DailyAPI` |
+| iOS, XCTest | 186 | Xcode, `Daily` test action |
 
 - **Backend** covers extraction policy, stale leases, ranking publication, budget admission, delivery receipts, adversarial edition assembly and concurrent claims against real PostgreSQL.
 - **iOS** covers late responses, account switches, monotonic cache writes, body revocation, offline grants and reader recovery.
@@ -219,6 +235,7 @@ Backend deployment settings live in [fly.toml](backend/fly.toml) and [.env.examp
 | Path | Contents |
 |---|---|
 | [Daily/](Daily/) | SwiftUI app: edition, reader, Tune, search, saved stories, account-scoped storage |
+| [DailyAPI/](DailyAPI/) | OpenAPI input, generated Swift client and transport tests |
 | [DailyTests/](DailyTests/) | XCTest suites for delivery, storage, auth and the reader |
 | [backend/app/](backend/app/) | FastAPI routes, the ten pipeline stages, PostgreSQL schema and repositories |
 | [backend/evals/](backend/evals/) | Frozen corpora, response cache, metrics, fault registry and results |

@@ -28,6 +28,7 @@ final class NewsViewModel: ObservableObject {
         var store: ([NewsArticle], DeliveryMetadata?, String, UInt64) async throws -> ArticleCacheMutationDisposition
         var invalidate: () -> Void
         var now: () -> Date = Date.init
+        var signOut: () -> Void = { AuthService.shared.signOut() }
         static var live: Self {
             Self(session: {
                 let auth = AuthService.shared
@@ -159,15 +160,21 @@ final class NewsViewModel: ObservableObject {
                 invalidateForReaderChange(reload: false)
                 errorMessage = "Review your interests in Personalization settings to continue."
                 deliveryStatusLabel = "Review required"
-            case .building: errorMessage = "Your edition is still being prepared. Pull down to check again."
-            case .unavailable: errorMessage = "Your feed is temporarily unavailable. Pull down to retry."
-            case .needsBuild, .needsDiscovery: errorMessage = "Your edition isn't ready yet. Pull down to retry."
+            case .building:
+                showSaved()
+                errorMessage = "Your edition is still being prepared. Pull down to check again."
+            case .unavailable:
+                showSaved()
+                errorMessage = "Your feed is temporarily unavailable. Pull down to retry."
+            case .needsBuild, .needsDiscovery:
+                showSaved()
+                errorMessage = "Your edition isn't ready yet. Pull down to retry."
             }
         } catch {
             guard current(session, intent), !(error is CancellationError) else { return }
             if ArticleReaderModel.isAuthenticationFailure(error) {
                 invalidateForReaderChange(reload: false)
-                if dependencies.session() == session { AuthService.shared.signOut() }
+                if dependencies.session() == session { dependencies.signOut() }
             } else {
                 showSaved(); errorMessage = "Couldn't update your edition. Pull down to retry."
             }
@@ -180,7 +187,8 @@ final class NewsViewModel: ObservableObject {
         if let next = response.delivery, let previous = delivery, next.sequence == previous.sequence,
            !DeliveryValidation.immutableArticlesEqual(cards, immutableCards) { throw URLError(.cannotParseResponse) }
         let result = try await dependencies.store(cards, response.delivery, session.userID, session.generation)
-        guard current(session, intent), result == .stored || result == .unchanged else { return }
+        guard current(session, intent) else { return }
+        guard result == .stored || result == .unchanged else { throw URLError(.cannotParseResponse) }
         delivery = response.delivery; immutableCards = cards; lastFetchDate = dependencies.now()
         NotificationCenter.default.post(name: .deliveryMembershipChanged, object: cards)
         editionPublishedAt = delivery?.publishedAt ?? lastFetchDate
@@ -191,6 +199,10 @@ final class NewsViewModel: ObservableObject {
         scheduleExpiry()
     }
     private func showSaved() {
+        guard editionPublishedAt != nil else {
+            deliveryStatusLabel = nil
+            return
+        }
         isSavedEdition = true
         articles = immutableCards.map { $0.withoutFeedReceipt().normalizedForDisplay() }
         deliveryStatusLabel = "Saved edition · reconnect to update"

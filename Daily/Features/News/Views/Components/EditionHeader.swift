@@ -49,10 +49,7 @@ struct EditionHeader<Avatar: View>: View {
             .padding(.horizontal, AppSpacing.md)
             .padding(.vertical, AppSpacing.smLg)
 
-            Rectangle()
-                .fill(EditionPalette.sepia)
-                .frame(height: EditionPalette.hairlineWidth)
-                .accessibilityHidden(true)
+            EditionDivider()
         }
         .background(EditionPalette.paper)
     }

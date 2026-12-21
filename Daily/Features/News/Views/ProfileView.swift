@@ -5,12 +5,20 @@
 //  Created by Muhammadjon on 3/11/25.
 //
 
+import ComposableArchitecture
 import SwiftUI
 
 struct ProfileView: View {
+    var preferencesClient: PreferencesClient?
     @ObservedObject private var auth = AuthService.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var showPersonalizationSettings = false
+    @State private var editor: Editor?
+    @AppStorage("articleFontSize") private var fontSizeIndex = 2
+
+    private struct Editor: Identifiable {
+        let id: UUID
+        let store: StoreOf<PreferencesFeature>
+    }
     @State private var showSignOutConfirmation = false
     @State private var showDeleteConfirmation = false
     @State private var isDeleting = false
@@ -30,30 +38,31 @@ struct ProfileView: View {
                             subtitle: "Fine-tune your briefing preferences"
                         ) {
                             HapticService.impact(.light)
-                            showPersonalizationSettings = true
+                            let client = preferencesClient ?? PreferencesClient.live(auth: auth)
+                            let presentation = $editor
+                            let id = UUID()
+                            editor = Editor(id: id, store: Store(initialState: PreferencesFeature.State()) {
+                                PreferencesFeature()
+                            } withDependencies: {
+                                $0.preferencesClient = client
+                                $0.dismiss = DismissEffect {
+                                    if presentation.wrappedValue?.id == id { presentation.wrappedValue = nil }
+                                }
+                            })
                         }
+                        .accessibilityIdentifier("profile.preferences")
 
                         HairlineDivider()
                             .padding(.leading, 56)
 
-                        settingsRow(
-                            icon: "textformat.size",
-                            title: "Text Size",
-                            subtitle: "Adjust article reading size"
-                        ) {
-                            // Handled via ArticleDetailView text size menu
+                        Picker(selection: $fontSizeIndex) {
+                            ForEach(ArticleTextSize.labels.indices, id: \.self) { index in
+                                Text(ArticleTextSize.labels[index]).tag(index)
+                            }
+                        } label: {
+                            Label("Article text size", systemImage: "textformat.size")
                         }
-
-                        HairlineDivider()
-                            .padding(.leading, 56)
-
-                        settingsRow(
-                            icon: "bell",
-                            title: "Notifications",
-                            subtitle: "Coming soon"
-                        ) {
-                            // Placeholder
-                        }
+                        .padding(AppSpacing.md)
                     }
                     .background(Color(.secondarySystemGroupedBackground))
                     .clipShape(RoundedRectangle(cornerRadius: AppCornerRadius.medium, style: .continuous))
@@ -98,8 +107,8 @@ struct ProfileView: View {
                     .font(AppTypography.body)
                 }
             }
-            .sheet(isPresented: $showPersonalizationSettings) {
-                PersonalizationSettingsView()
+            .sheet(item: $editor) { editor in
+                PreferencesView(store: editor.store)
             }
             .alert("Sign Out", isPresented: $showSignOutConfirmation) {
                 Button("Cancel", role: .cancel) {}

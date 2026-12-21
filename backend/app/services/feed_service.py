@@ -145,9 +145,8 @@ async def get_personalized_feed(
     """Return a personalized news feed for the given user.
 
     `feed_request_id` (S10 A1/L4), when supplied by an edition-serving caller,
-    is persisted per article so legacy telemetry/feedback can bind to the exact
-    edition that served it. Auxiliary callers (chat/briefing context) omit it;
-    see `_save_feed_cache`'s COALESCE for why that can't clobber a real one.
+    identifies one complete cache publication. Chat and briefing callers
+    can fill an empty cache while preserving an existing fresh edition.
     """
     from app.services.ranking_service import enabled as ranking_enabled, cached_feed
     if ranking_enabled():
@@ -189,10 +188,9 @@ async def get_personalized_feed(
     if not force_refresh:
         cached = _load_cached_feed(conn, user_uuid, preferences_updated_at)
         if cached is not None:
-            cached = _collapse_duplicate_coverage(cached)
-            relevant = [a for a in cached if a.get("relevant", False)]
+            relevant = _select_cached_edition(cached, limit)
             if relevant:
-                return relevant[:limit]
+                return relevant
             if any(a.get("relevance_reason") for a in cached):
                 return []
             logger.info("Cache for user %s exists but lacks reasons; treating as stale", user_id)
@@ -211,9 +209,9 @@ async def get_personalized_feed(
             candidate["_relevant"] = True
             candidate["_reason"] = "no profile available"
         candidates.sort(key=lambda article: article.get("published_at") or "", reverse=True)
-        _save_feed_cache(conn, user_uuid, candidates, feed_request_id=feed_request_id)
-        finalized = _collapse_duplicate_coverage(_finalize_articles(candidates))
-        return finalized[:limit]
+        published = _save_feed_cache(conn, user_uuid, candidates, feed_request_id=feed_request_id,
+                                     preferences_updated_at=preferences_updated_at)
+        return _select_edition(_finalize_articles(published), limit)
 
     # Load behavioral signals, entity pins, source quality for scoring context
     scoring_ctx = _prepare_scoring_context(conn, user_id)
@@ -247,15 +245,10 @@ async def get_personalized_feed(
         key=lambda article: (article.get("_score", 0.0), article.get("published_at") or ""),
         reverse=True,
     )
-    _save_feed_cache(conn, user_uuid, candidates, feed_request_id=feed_request_id)
-    finalized = _collapse_duplicate_coverage(_finalize_articles(candidates))
-    relevant = [article for article in finalized if article.get("relevant", False)]
-    n_relevant = len(relevant)
-    relevant = _enforce_diversity(relevant)
-    n_diverse = len(relevant)
-    relevant = _balance_feed_roles(relevant)
-    n_balanced = len(relevant)
-    relevant = relevant[:limit]
+    published = _save_feed_cache(conn, user_uuid, candidates, feed_request_id=feed_request_id,
+                                 preferences_updated_at=preferences_updated_at)
+    relevant = _select_edition(_finalize_articles(published), limit, stats=build_stats)
+    build_stats["dropped_by_stage"]["withdrawn"] = len(candidates) - len(published)
 
     build_stats.update({
         "prefiltered": len(candidates),
@@ -263,13 +256,6 @@ async def get_personalized_feed(
         "kept": len(relevant),
         "calls": len(batches),
         "model": getattr(openai_service, "scoring_model", None),
-        "dropped_by_stage": {
-            "not_relevant": len(candidates) - n_relevant,
-            "dedup": len(candidates) - len(finalized),
-            "diversity": n_relevant - n_diverse,
-            "roles": n_diverse - n_balanced,
-            "limit": n_balanced - len(relevant),
-        },
         "feed_ids": [a.get("id") for a in relevant],
         "latency_ms": int((time.perf_counter() - build_started) * 1000),
     })
@@ -532,9 +518,9 @@ def _query_candidate_rows(conn, lookback_hours: int, row_limit: int, user_uuid=N
                      AND us.source_url = asl.source_url
                     WHERE COALESCE(asl.published_at, a.published_at, a.ingested_at) > now() - interval '{lookback_hours} hours'
                       AND (a.content_quality >= 0.4 OR NOT COALESCE(a.enrichment_completed, false))
-                    ORDER BY a.id, COALESCE(asl.published_at, a.published_at, a.ingested_at) DESC
+                    ORDER BY a.id, COALESCE(asl.published_at, a.published_at, a.ingested_at) DESC, asl.source_url
                 ) AS scoped
-                ORDER BY scoped.scoped_published_at DESC
+                ORDER BY scoped.scoped_published_at DESC, scoped.id
                 LIMIT {row_limit}
                 """,
                 (user_uuid,),
@@ -548,7 +534,7 @@ def _rows_to_candidates(rows: list[dict]) -> list[dict]:
     for row in rows:
         published_at = row.get("published_at")
         if isinstance(published_at, datetime):
-            published_at_str = published_at.replace(tzinfo=timezone.utc).isoformat()
+            published_at_str = _parse_article_datetime(published_at).astimezone(timezone.utc).isoformat()
         else:
             published_at_str = None
 
@@ -1142,7 +1128,8 @@ def _load_source_quality(conn) -> dict:
     """Load global source quality scores."""
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT source_domain, quality_score FROM public.source_quality")
+            cur.execute("""SELECT source_domain, quality_score FROM public.source_quality
+                        WHERE updated_at > now() - interval '1 hour'""")
             return {row["source_domain"]: row["quality_score"] for row in cur.fetchall()}
     except Exception:
         return {}
@@ -1245,7 +1232,7 @@ def _apply_individual_analysis_results(
 
         # Source quality adjustment
         if scoring_ctx.source_quality:
-            domain = _extract_domain(candidate.get("source_name", ""))
+            domain = _extract_domain(candidate.get("source") or candidate.get("source_name", ""))
             sq = scoring_ctx.source_quality.get(domain)
             if sq is not None:
                 if sq > 0.6:
@@ -1494,102 +1481,88 @@ def _finalize_articles(articles: list[dict]) -> list[dict]:
     return finalized
 
 
+def _select_edition(articles: list[dict], limit: int, *, stats=None) -> list[dict]:
+    """Apply the production deduplication, relevance and ordering stages."""
+    unique = _collapse_duplicate_coverage(articles)
+    eligible = [a for a in unique if a.get("relevant")]
+    diverse = _enforce_diversity(eligible)
+    balanced = _balance_feed_roles(diverse)
+    if stats is not None:
+        stats["dropped_by_stage"] = {
+            "dedup": len(articles) - len(unique),
+            "not_relevant": len(unique) - len(eligible),
+            "diversity": len(eligible) - len(diverse),
+            "roles": len(diverse) - len(balanced),
+            "limit": max(0, len(balanced) - limit),
+        }
+    return balanced[:limit]
+
+
+def _select_cached_edition(articles: list[dict], limit: int) -> list[dict]:
+    # The cache also stores rejected candidates. Only a previously eligible
+    # card can represent a duplicate group when reading the cache.
+    return _select_edition([a for a in articles if a.get("relevant")], limit)
+
+
 def _load_cached_feed(
     conn,
     user_uuid,
     preferences_updated_at: datetime | None = None,
     max_age_minutes: int | None = FEED_CACHE_TTL_MINUTES,
 ) -> list[dict] | None:
-    """Load cached feed if it's still fresh (< TTL minutes old)."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
+              if max_age_minutes is not None else None)
     with conn.cursor() as cur:
-        if max_age_minutes is None:
-            cur.execute(
-                """
-                SELECT ufc.relevance_score, ufc.relevant, ufc.relevance_reason, ufc.created_at,
-                       ufc.feed_role, ufc.why_this_story, ufc.why_now, ufc.matched_profile_signals,
-                       ufc.cluster_id, ufc.importance_score,
-                       a.id, a.url, a.title, a.summary, a.content, a.analysis_text,
-                       a.author, a.source_name, a.image_url, a.image_origin,
-                       a.image_source_url, a.image_attribution, a.image_is_illustrative,
-                       a.published_at, a.category,
-                       a.presentation_mode, a.presentation_reason, a.body_state,
-                       a.content_access_hint, a.display_content_artifact_id,
-                       a.display_body_excerpt, a.display_rights_basis,
-                       a.display_effective_completeness,
-                       a.display_policy_version, a.content_version,
-                       artifact.kind AS artifact_kind,
-                       artifact.method AS artifact_method,
-                       artifact.origin_url AS artifact_origin_url,
-                       artifact.fetched_at AS artifact_fetched_at,
-                       artifact.extractor_version AS artifact_extractor_version,
-                       artifact.completeness AS artifact_completeness,
-                       artifact.confidence AS artifact_confidence,
-                       artifact.content_hash AS artifact_content_hash
-                FROM public.user_feed_cache ufc
-                JOIN public.articles a ON a.id = ufc.article_id
-                LEFT JOIN public.article_content_artifacts artifact
-                  ON artifact.id = a.display_content_artifact_id
-                 AND artifact.article_id = a.id
-                WHERE ufc.user_id = %s
-                ORDER BY ufc.relevance_score DESC
-                """,
-                (user_uuid,),
-            )
-        else:
-            cutoff = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
-            cur.execute(
-                """
-                SELECT ufc.relevance_score, ufc.relevant, ufc.relevance_reason, ufc.created_at,
-                       ufc.feed_role, ufc.why_this_story, ufc.why_now, ufc.matched_profile_signals,
-                       ufc.cluster_id, ufc.importance_score,
-                       a.id, a.url, a.title, a.summary, a.content, a.analysis_text,
-                       a.author, a.source_name, a.image_url, a.image_origin,
-                       a.image_source_url, a.image_attribution, a.image_is_illustrative,
-                       a.published_at, a.category,
-                       a.presentation_mode, a.presentation_reason, a.body_state,
-                       a.content_access_hint, a.display_content_artifact_id,
-                       a.display_body_excerpt, a.display_rights_basis,
-                       a.display_effective_completeness,
-                       a.display_policy_version, a.content_version,
-                       artifact.kind AS artifact_kind,
-                       artifact.method AS artifact_method,
-                       artifact.origin_url AS artifact_origin_url,
-                       artifact.fetched_at AS artifact_fetched_at,
-                       artifact.extractor_version AS artifact_extractor_version,
-                       artifact.completeness AS artifact_completeness,
-                       artifact.confidence AS artifact_confidence,
-                       artifact.content_hash AS artifact_content_hash
-                FROM public.user_feed_cache ufc
-                JOIN public.articles a ON a.id = ufc.article_id
-                LEFT JOIN public.article_content_artifacts artifact
-                  ON artifact.id = a.display_content_artifact_id
-                 AND artifact.article_id = a.id
-                WHERE ufc.user_id = %s AND ufc.created_at > %s
-                ORDER BY ufc.relevance_score DESC
-                """,
-                (user_uuid, cutoff),
-            )
+        cur.execute(
+            """
+            SELECT ufc.relevance_score, ufc.relevant, ufc.relevance_reason, ufc.created_at,
+                   ufc.feed_role, ufc.why_this_story, ufc.why_now, ufc.matched_profile_signals,
+                   ufc.cluster_id, ufc.importance_score, ufc.feed_request_id,
+                   a.id, a.url, a.title, a.summary, a.author, a.source_name, a.image_url,
+                   a.image_origin, a.image_source_url, a.image_attribution, a.image_is_illustrative,
+                   link.published_at, coalesce(link.category, a.category) AS category,
+                   a.presentation_mode, a.presentation_reason, a.body_state,
+                   a.content_access_hint, a.display_content_artifact_id,
+                   a.display_body_excerpt, a.display_rights_basis,
+                   a.display_effective_completeness, a.display_policy_version, a.content_version,
+                   artifact.kind AS artifact_kind, artifact.method AS artifact_method,
+                   artifact.origin_url AS artifact_origin_url, artifact.fetched_at AS artifact_fetched_at,
+                   artifact.extractor_version AS artifact_extractor_version,
+                   artifact.completeness AS artifact_completeness,
+                   artifact.confidence AS artifact_confidence, artifact.content_hash AS artifact_content_hash
+            FROM public.user_feed_cache ufc
+            JOIN public.articles a ON a.id = ufc.article_id
+            JOIN LATERAL (
+                SELECT coalesce(asl.published_at, a.published_at) AS published_at, us.category
+                FROM public.article_source_links asl
+                JOIN public.user_sources us ON us.source_url=asl.source_url
+                WHERE asl.article_id=a.id AND us.user_id=ufc.user_id AND us.active
+                ORDER BY coalesce(asl.published_at, a.published_at, a.ingested_at) DESC, asl.source_url
+                LIMIT 1
+            ) link ON true
+            LEFT JOIN public.article_content_artifacts artifact
+              ON artifact.id = a.display_content_artifact_id AND artifact.article_id = a.id
+            WHERE ufc.user_id = %s AND (%s::timestamptz IS NULL OR ufc.created_at > %s)
+              AND NOT EXISTS (SELECT 1 FROM public.reading_events re
+                WHERE re.user_id=ufc.user_id AND re.article_id=a.id
+                  AND re.event_type IN ('not_relevant','less_like_this','already_knew','hide_source'))
+            ORDER BY ufc.relevance_score DESC, link.published_at DESC NULLS LAST, a.id
+            """,
+            (user_uuid, cutoff, cutoff),
+        )
         rows = cur.fetchall()
 
-    if not rows:
+    if not rows or len({row.get("feed_request_id") for row in rows}) > 1:
         return None
-
-    newest_cache_entry = max((row.get("created_at") for row in rows if row.get("created_at")), default=None)
-    if preferences_updated_at and newest_cache_entry and preferences_updated_at > newest_cache_entry:
-        logger.info("Cached feed is older than preferences update; treating cache as stale")
+    if preferences_updated_at and any(not row.get("created_at") or row["created_at"] < preferences_updated_at
+                                      for row in rows):
         return None
 
     articles = []
     for row in rows:
-        published_at = row.get("published_at")
-        if isinstance(published_at, datetime):
-            published_at_str = published_at.replace(tzinfo=timezone.utc).isoformat()
-        else:
-            published_at_str = None
-
-        serialized = serialize_article(
-            {**row, "published_at": published_at_str}, include_body=False
-        )
+        serialized = serialize_article(row, include_body=False)
+        if row.get("feed_request_id"):
+            serialized["feed_request_id"] = str(row["feed_request_id"])
         serialized.update({
             "relevance_score": row.get("relevance_score"),
             "relevant": row.get("relevant", True),
@@ -1602,76 +1575,57 @@ def _load_cached_feed(
             "importance_score": row.get("importance_score") or 0.0,
         })
         articles.append(serialized)
-
     return articles
 
 
-def _save_feed_cache(conn, user_uuid, articles: list[dict], feed_request_id: str | None = None) -> None:
-    """Save scored articles to the feed cache table.
+def _save_feed_cache(conn, user_uuid, articles: list[dict], feed_request_id: str | None = None,
+                     *, preferences_updated_at: datetime | None = None) -> list[dict]:
+    """Publish one edition atomically after checking changes during scoring."""
+    from .reader_repository import ReaderConflict
 
-    `feed_request_id` is the edition id this build was published under, if any
-    (auxiliary callers like chat/briefing context reuse this cache without one).
-    On update, COALESCE keeps whatever edition id is already stored when this
-    call doesn't supply a fresh one, so an incidental non-edition read can never
-    wipe out real telemetry attribution for the currently-served feed (S10 A1).
-    """
-    with conn.cursor() as cur:
-        # Clear old cache for this user
-        cur.execute(
-            "DELETE FROM public.user_feed_cache WHERE user_id = %s",
-            (user_uuid,),
-        )
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute("""SELECT id FROM public.users WHERE id=%s
+                       AND NOT COALESCE(is_deleted,false) FOR UPDATE""", (user_uuid,))
+        if not cur.fetchone() or _load_user_preferences(conn, user_uuid)[2] != preferences_updated_at:
+            raise ReaderConflict("reader_changed")
 
-        for article in articles:
-            article_id = article.get("id")
-            score = article.get("_score", 0.5)
-            relevant = article.get("_relevant", True)
-            reason = article.get("_reason", "")
-            feed_role = article.get("_feed_role")
-            why_this_story = article.get("_why_this_story")
-            why_now = article.get("_why_now")
-            matched_profile_signals = article.get("_matched_profile_signals") or []
-            cluster_id = article.get("_cluster_id")
-            importance_score = article.get("_importance_score", 0.0)
-            try:
-                cur.execute(
-                    """
-                    INSERT INTO public.user_feed_cache (
-                        user_id, article_id, relevance_score, relevant, relevance_reason,
-                        feed_role, why_this_story, why_now, matched_profile_signals, cluster_id,
-                        importance_score, feed_request_id
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
-                    ON CONFLICT (user_id, article_id) DO UPDATE SET
-                        relevance_score = EXCLUDED.relevance_score,
-                        relevant = EXCLUDED.relevant,
-                        relevance_reason = EXCLUDED.relevance_reason,
-                        feed_role = EXCLUDED.feed_role,
-                        why_this_story = EXCLUDED.why_this_story,
-                        why_now = EXCLUDED.why_now,
-                        matched_profile_signals = EXCLUDED.matched_profile_signals,
-                        cluster_id = EXCLUDED.cluster_id,
-                        importance_score = EXCLUDED.importance_score,
-                        feed_request_id = COALESCE(EXCLUDED.feed_request_id, public.user_feed_cache.feed_request_id),
-                        created_at = now()
-                    """,
-                    (
-                        user_uuid,
-                        _uuid.UUID(article_id),
-                        score,
-                        relevant,
-                        reason,
-                        feed_role,
-                        why_this_story,
-                        why_now,
-                        json.dumps(matched_profile_signals),
-                        cluster_id,
-                        importance_score,
-                        feed_request_id,
-                    ),
+        cur.execute("""
+            SELECT DISTINCT asl.article_id
+            FROM public.article_source_links asl
+            JOIN public.user_sources us ON us.source_url=asl.source_url
+            WHERE us.user_id=%s AND us.active AND asl.article_id=ANY(%s)
+              AND NOT EXISTS (SELECT 1 FROM public.reading_events re
+                WHERE re.user_id=us.user_id AND re.article_id=asl.article_id
+                  AND re.event_type IN ('not_relevant','less_like_this','already_knew','hide_source'))
+            """, (user_uuid, [_uuid.UUID(str(a["id"])) for a in articles]))
+        allowed = {str(row["article_id"]) for row in cur.fetchall()}
+        published = [a for a in articles if str(a["id"]) in allowed]
+
+        if not feed_request_id:
+            cur.execute("""SELECT 1 FROM public.user_feed_cache ufc WHERE user_id=%s
+                AND created_at > now() - make_interval(mins => %s) LIMIT 1""",
+                (user_uuid, FEED_CACHE_TTL_MINUTES))
+            if cur.fetchone():
+                return published
+            feed_request_id = str(_uuid.uuid4())
+
+        cur.execute("DELETE FROM public.user_feed_cache WHERE user_id = %s", (user_uuid,))
+        if published:
+            cur.executemany("""
+                INSERT INTO public.user_feed_cache (
+                    user_id, article_id, relevance_score, relevant, relevance_reason,
+                    feed_role, why_this_story, why_now, matched_profile_signals, cluster_id,
+                    importance_score, feed_request_id
                 )
-            except Exception:
-                logger.exception("Feed cache error caching article %s", article_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
+                """, [
+                    (user_uuid, _uuid.UUID(str(a["id"])), a.get("_score", 0.5), a.get("_relevant", True),
+                     a.get("_reason", ""), a.get("_feed_role"), a.get("_why_this_story"), a.get("_why_now"),
+                     json.dumps(a.get("_matched_profile_signals") or []), a.get("_cluster_id"),
+                     a.get("_importance_score", 0.0), feed_request_id)
+                    for a in published
+                ])
+        return published
 
 
 def _needs_on_demand_extraction(row: dict) -> bool:

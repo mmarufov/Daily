@@ -164,7 +164,7 @@ def test_feed_negotiation_keeps_existing_capabilities_independent(api, monkeypat
         assert kwargs['capability'] is None
         return result
     monkeypatch.setattr(ranking,'cached_feed',cached)
-    output = asyncio.run(api.get_feed(Authorization='Bearer token', conn=None, limit=50,
+    output = asyncio.run(api.get_feed(token='token', conn=None, limit=50,
         event_expiry=None, edition_version='1', delivery_version=version))
     assert ('delivery' in output) == (version == '1')
     assert output['articles'] == []

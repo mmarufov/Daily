@@ -7,6 +7,35 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		04DA11A91000000000000022 /* Dependencies in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000021 /* Dependencies */; };
+		04DA11A91000000000000024 /* DependenciesMacros in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000023 /* DependenciesMacros */; };
+		04DA11A91000000000000026 /* Dependencies in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000025 /* Dependencies */; };
+		04DA11A91000000000000033 /* CasePaths in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000032 /* CasePaths */; };
+		04DA11A91000000000000035 /* CasePaths in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000034 /* CasePaths */; };
+		04DA11A91000000000000038 /* Perception in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000037 /* Perception */; };
+		04DA11A9100000000000003A /* Perception in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000039 /* Perception */; };
+		04DA11A9100000000000003D /* SwiftNavigation in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A9100000000000003C /* SwiftNavigation */; };
+		04DA11A9100000000000003F /* SwiftNavigation in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A9100000000000003E /* SwiftNavigation */; };
+		04DA11A91000000000000041 /* SwiftUINavigation in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000040 /* SwiftUINavigation */; };
+		04DA11A91000000000000043 /* SwiftUINavigation in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000042 /* SwiftUINavigation */; };
+		04DA11A91000000000000046 /* Sharing in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000045 /* Sharing */; };
+		04DA11A91000000000000048 /* Sharing in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000047 /* Sharing */; };
+		04DA11A9100000000000004B /* ConcurrencyExtras in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A9100000000000004A /* ConcurrencyExtras */; };
+		04DA11A9100000000000004D /* ConcurrencyExtras in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A9100000000000004C /* ConcurrencyExtras */; };
+		04DA11A91000000000000050 /* IdentifiedCollections in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A9100000000000004F /* IdentifiedCollections */; };
+		04DA11A91000000000000052 /* IdentifiedCollections in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000051 /* IdentifiedCollections */; };
+		04DA11A91000000000000055 /* Clocks in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000054 /* Clocks */; };
+		04DA11A91000000000000057 /* Clocks in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000056 /* Clocks */; };
+		04DA11A9100000000000005A /* IssueReporting in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000059 /* IssueReporting */; };
+		04DA11A9100000000000005C /* IssueReporting in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A9100000000000005B /* IssueReporting */; };
+		04DA11A9100000000000005F /* CombineSchedulers in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A9100000000000005E /* CombineSchedulers */; };
+		04DA11A91000000000000061 /* CombineSchedulers in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000060 /* CombineSchedulers */; };
+		04DA11A91000000000000064 /* CustomDump in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000063 /* CustomDump */; };
+		04DA11A91000000000000066 /* CustomDump in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000065 /* CustomDump */; };
+		04DA11A91000000000000012 /* ComposableArchitecture in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000011 /* ComposableArchitecture */; };
+		04DA11A91000000000000014 /* ComposableArchitecture in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000013 /* ComposableArchitecture */; };
+		04DA11A91000000000000015 /* DailyAPI in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000004 /* DailyAPI */; };
+		04DA11A91000000000000001 /* DailyAPI in Frameworks */ = {isa = PBXBuildFile; productRef = 04DA11A91000000000000002 /* DailyAPI */; };
 		04DF84342EBD444C00570EF4 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 04DF84332EBD444C00570EF4 /* GoogleSignIn */; };
 		04DF84362EBD445200570EF4 /* GoogleSignInSwift in Frameworks */ = {isa = PBXBuildFile; productRef = 04DF84352EBD445200570EF4 /* GoogleSignInSwift */; };
 /* End PBXBuildFile section */
@@ -70,6 +99,21 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				04DA11A91000000000000012 /* ComposableArchitecture in Frameworks */,
+				04DA11A91000000000000033 /* CasePaths in Frameworks */,
+				04DA11A91000000000000038 /* Perception in Frameworks */,
+				04DA11A9100000000000003D /* SwiftNavigation in Frameworks */,
+				04DA11A91000000000000041 /* SwiftUINavigation in Frameworks */,
+				04DA11A91000000000000046 /* Sharing in Frameworks */,
+				04DA11A9100000000000004B /* ConcurrencyExtras in Frameworks */,
+				04DA11A91000000000000050 /* IdentifiedCollections in Frameworks */,
+				04DA11A91000000000000055 /* Clocks in Frameworks */,
+				04DA11A9100000000000005A /* IssueReporting in Frameworks */,
+				04DA11A9100000000000005F /* CombineSchedulers in Frameworks */,
+				04DA11A91000000000000064 /* CustomDump in Frameworks */,
+				04DA11A91000000000000022 /* Dependencies in Frameworks */,
+				04DA11A91000000000000024 /* DependenciesMacros in Frameworks */,
+				04DA11A91000000000000001 /* DailyAPI in Frameworks */,
 				04DF84342EBD444C00570EF4 /* GoogleSignIn in Frameworks */,
 				04DF84362EBD445200570EF4 /* GoogleSignInSwift in Frameworks */,
 			);
@@ -79,6 +123,20 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				04DA11A91000000000000014 /* ComposableArchitecture in Frameworks */,
+				04DA11A91000000000000035 /* CasePaths in Frameworks */,
+				04DA11A9100000000000003A /* Perception in Frameworks */,
+				04DA11A9100000000000003F /* SwiftNavigation in Frameworks */,
+				04DA11A91000000000000043 /* SwiftUINavigation in Frameworks */,
+				04DA11A91000000000000048 /* Sharing in Frameworks */,
+				04DA11A9100000000000004D /* ConcurrencyExtras in Frameworks */,
+				04DA11A91000000000000052 /* IdentifiedCollections in Frameworks */,
+				04DA11A91000000000000057 /* Clocks in Frameworks */,
+				04DA11A9100000000000005C /* IssueReporting in Frameworks */,
+				04DA11A91000000000000061 /* CombineSchedulers in Frameworks */,
+				04DA11A91000000000000066 /* CustomDump in Frameworks */,
+				04DA11A91000000000000026 /* Dependencies in Frameworks */,
+				04DA11A91000000000000015 /* DailyAPI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -140,6 +198,21 @@
 			);
 			name = Daily;
 			packageProductDependencies = (
+				04DA11A91000000000000011 /* ComposableArchitecture */,
+				04DA11A91000000000000032 /* CasePaths */,
+				04DA11A91000000000000037 /* Perception */,
+				04DA11A9100000000000003C /* SwiftNavigation */,
+				04DA11A91000000000000040 /* SwiftUINavigation */,
+				04DA11A91000000000000045 /* Sharing */,
+				04DA11A9100000000000004A /* ConcurrencyExtras */,
+				04DA11A9100000000000004F /* IdentifiedCollections */,
+				04DA11A91000000000000054 /* Clocks */,
+				04DA11A91000000000000059 /* IssueReporting */,
+				04DA11A9100000000000005E /* CombineSchedulers */,
+				04DA11A91000000000000063 /* CustomDump */,
+				04DA11A91000000000000021 /* Dependencies */,
+				04DA11A91000000000000023 /* DependenciesMacros */,
+				04DA11A91000000000000002 /* DailyAPI */,
 				04DF84332EBD444C00570EF4 /* GoogleSignIn */,
 				04DF84352EBD445200570EF4 /* GoogleSignInSwift */,
 			);
@@ -165,6 +238,20 @@
 			);
 			name = DailyTests;
 			packageProductDependencies = (
+				04DA11A91000000000000013 /* ComposableArchitecture */,
+				04DA11A91000000000000034 /* CasePaths */,
+				04DA11A91000000000000039 /* Perception */,
+				04DA11A9100000000000003E /* SwiftNavigation */,
+				04DA11A91000000000000042 /* SwiftUINavigation */,
+				04DA11A91000000000000047 /* Sharing */,
+				04DA11A9100000000000004C /* ConcurrencyExtras */,
+				04DA11A91000000000000051 /* IdentifiedCollections */,
+				04DA11A91000000000000056 /* Clocks */,
+				04DA11A9100000000000005B /* IssueReporting */,
+				04DA11A91000000000000060 /* CombineSchedulers */,
+				04DA11A91000000000000065 /* CustomDump */,
+				04DA11A91000000000000025 /* Dependencies */,
+				04DA11A91000000000000004 /* DailyAPI */,
 			);
 			productName = DailyTests;
 			productReference = 0439CBA42EB948BD00A26C3A /* DailyTests.xctest */;
@@ -226,6 +313,19 @@
 			mainGroup = 0439CB8E2EB948B800A26C3A;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				04DA11A91000000000000010 /* XCRemoteSwiftPackageReference "swift-composable-architecture" */,
+				04DA11A91000000000000020 /* XCRemoteSwiftPackageReference "swift-dependencies" */,
+				04DA11A91000000000000031 /* XCRemoteSwiftPackageReference "swift-case-paths" */,
+				04DA11A91000000000000036 /* XCRemoteSwiftPackageReference "swift-perception" */,
+				04DA11A9100000000000003B /* XCRemoteSwiftPackageReference "swift-navigation" */,
+				04DA11A91000000000000044 /* XCRemoteSwiftPackageReference "swift-sharing" */,
+				04DA11A91000000000000049 /* XCRemoteSwiftPackageReference "swift-concurrency-extras" */,
+				04DA11A9100000000000004E /* XCRemoteSwiftPackageReference "swift-identified-collections" */,
+				04DA11A91000000000000053 /* XCRemoteSwiftPackageReference "swift-clocks" */,
+				04DA11A91000000000000058 /* XCRemoteSwiftPackageReference "swift-issue-reporting" */,
+				04DA11A9100000000000005D /* XCRemoteSwiftPackageReference "combine-schedulers" */,
+				04DA11A91000000000000062 /* XCRemoteSwiftPackageReference "swift-custom-dump" */,
+				04DA11A91000000000000003 /* XCLocalSwiftPackageReference "DailyAPI" */,
 				04994E802EBAC251004399E6 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -616,7 +716,110 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		04DA11A91000000000000003 /* XCLocalSwiftPackageReference "DailyAPI" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = DailyAPI;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
+		04DA11A91000000000000031 /* XCRemoteSwiftPackageReference "swift-case-paths" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-case-paths";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.10.0;
+			};
+		};
+		04DA11A91000000000000036 /* XCRemoteSwiftPackageReference "swift-perception" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-perception";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.0.12;
+			};
+		};
+		04DA11A9100000000000003B /* XCRemoteSwiftPackageReference "swift-navigation" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-navigation";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.11.2;
+			};
+		};
+		04DA11A91000000000000044 /* XCRemoteSwiftPackageReference "swift-sharing" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-sharing";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.10.1;
+			};
+		};
+		04DA11A91000000000000049 /* XCRemoteSwiftPackageReference "swift-concurrency-extras" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-concurrency-extras";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.4.1;
+			};
+		};
+		04DA11A9100000000000004E /* XCRemoteSwiftPackageReference "swift-identified-collections" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-identified-collections";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.1.1;
+			};
+		};
+		04DA11A91000000000000053 /* XCRemoteSwiftPackageReference "swift-clocks" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-clocks";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.1.1;
+			};
+		};
+		04DA11A91000000000000058 /* XCRemoteSwiftPackageReference "swift-issue-reporting" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-issue-reporting";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.1.1;
+			};
+		};
+		04DA11A9100000000000005D /* XCRemoteSwiftPackageReference "combine-schedulers" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/combine-schedulers";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.2.2;
+			};
+		};
+		04DA11A91000000000000062 /* XCRemoteSwiftPackageReference "swift-custom-dump" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-custom-dump";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.7.3;
+			};
+		};
+		04DA11A91000000000000020 /* XCRemoteSwiftPackageReference "swift-dependencies" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-dependencies";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.17.1;
+			};
+		};
+		04DA11A91000000000000010 /* XCRemoteSwiftPackageReference "swift-composable-architecture" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-composable-architecture";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.26.2;
+			};
+		};
 		04994E802EBAC251004399E6 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/google/GoogleSignIn-iOS";
@@ -628,6 +831,149 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		04DA11A91000000000000032 /* CasePaths */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000031 /* XCRemoteSwiftPackageReference "swift-case-paths" */;
+			productName = CasePaths;
+		};
+		04DA11A91000000000000034 /* CasePaths */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000031 /* XCRemoteSwiftPackageReference "swift-case-paths" */;
+			productName = CasePaths;
+		};
+		04DA11A91000000000000037 /* Perception */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000036 /* XCRemoteSwiftPackageReference "swift-perception" */;
+			productName = Perception;
+		};
+		04DA11A91000000000000039 /* Perception */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000036 /* XCRemoteSwiftPackageReference "swift-perception" */;
+			productName = Perception;
+		};
+		04DA11A9100000000000003C /* SwiftNavigation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A9100000000000003B /* XCRemoteSwiftPackageReference "swift-navigation" */;
+			productName = SwiftNavigation;
+		};
+		04DA11A9100000000000003E /* SwiftNavigation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A9100000000000003B /* XCRemoteSwiftPackageReference "swift-navigation" */;
+			productName = SwiftNavigation;
+		};
+		04DA11A91000000000000040 /* SwiftUINavigation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A9100000000000003B /* XCRemoteSwiftPackageReference "swift-navigation" */;
+			productName = SwiftUINavigation;
+		};
+		04DA11A91000000000000042 /* SwiftUINavigation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A9100000000000003B /* XCRemoteSwiftPackageReference "swift-navigation" */;
+			productName = SwiftUINavigation;
+		};
+		04DA11A91000000000000045 /* Sharing */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000044 /* XCRemoteSwiftPackageReference "swift-sharing" */;
+			productName = Sharing;
+		};
+		04DA11A91000000000000047 /* Sharing */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000044 /* XCRemoteSwiftPackageReference "swift-sharing" */;
+			productName = Sharing;
+		};
+		04DA11A9100000000000004A /* ConcurrencyExtras */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000049 /* XCRemoteSwiftPackageReference "swift-concurrency-extras" */;
+			productName = ConcurrencyExtras;
+		};
+		04DA11A9100000000000004C /* ConcurrencyExtras */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000049 /* XCRemoteSwiftPackageReference "swift-concurrency-extras" */;
+			productName = ConcurrencyExtras;
+		};
+		04DA11A9100000000000004F /* IdentifiedCollections */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A9100000000000004E /* XCRemoteSwiftPackageReference "swift-identified-collections" */;
+			productName = IdentifiedCollections;
+		};
+		04DA11A91000000000000051 /* IdentifiedCollections */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A9100000000000004E /* XCRemoteSwiftPackageReference "swift-identified-collections" */;
+			productName = IdentifiedCollections;
+		};
+		04DA11A91000000000000054 /* Clocks */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000053 /* XCRemoteSwiftPackageReference "swift-clocks" */;
+			productName = Clocks;
+		};
+		04DA11A91000000000000056 /* Clocks */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000053 /* XCRemoteSwiftPackageReference "swift-clocks" */;
+			productName = Clocks;
+		};
+		04DA11A91000000000000059 /* IssueReporting */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000058 /* XCRemoteSwiftPackageReference "swift-issue-reporting" */;
+			productName = IssueReporting;
+		};
+		04DA11A9100000000000005B /* IssueReporting */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000058 /* XCRemoteSwiftPackageReference "swift-issue-reporting" */;
+			productName = IssueReporting;
+		};
+		04DA11A9100000000000005E /* CombineSchedulers */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A9100000000000005D /* XCRemoteSwiftPackageReference "combine-schedulers" */;
+			productName = CombineSchedulers;
+		};
+		04DA11A91000000000000060 /* CombineSchedulers */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A9100000000000005D /* XCRemoteSwiftPackageReference "combine-schedulers" */;
+			productName = CombineSchedulers;
+		};
+		04DA11A91000000000000063 /* CustomDump */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000062 /* XCRemoteSwiftPackageReference "swift-custom-dump" */;
+			productName = CustomDump;
+		};
+		04DA11A91000000000000065 /* CustomDump */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000062 /* XCRemoteSwiftPackageReference "swift-custom-dump" */;
+			productName = CustomDump;
+		};
+		04DA11A91000000000000021 /* Dependencies */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000020 /* XCRemoteSwiftPackageReference "swift-dependencies" */;
+			productName = Dependencies;
+		};
+		04DA11A91000000000000023 /* DependenciesMacros */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000020 /* XCRemoteSwiftPackageReference "swift-dependencies" */;
+			productName = DependenciesMacros;
+		};
+		04DA11A91000000000000025 /* Dependencies */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000020 /* XCRemoteSwiftPackageReference "swift-dependencies" */;
+			productName = Dependencies;
+		};
+		04DA11A91000000000000011 /* ComposableArchitecture */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000010 /* XCRemoteSwiftPackageReference "swift-composable-architecture" */;
+			productName = ComposableArchitecture;
+		};
+		04DA11A91000000000000013 /* ComposableArchitecture */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 04DA11A91000000000000010 /* XCRemoteSwiftPackageReference "swift-composable-architecture" */;
+			productName = ComposableArchitecture;
+		};
+		04DA11A91000000000000002 /* DailyAPI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = DailyAPI;
+		};
+		04DA11A91000000000000004 /* DailyAPI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = DailyAPI;
+		};
 		04DF84332EBD444C00570EF4 /* GoogleSignIn */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 04994E802EBAC251004399E6 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;

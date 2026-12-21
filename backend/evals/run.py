@@ -40,17 +40,17 @@ def evaluate(runner_name: str, snapshot: str, persona_keys: list[str] | None = N
     kind = "prod" if runner_name.startswith("prod") else "proto"
 
     per: dict[str, dict] = {}
-    touched_before = set(client().touched)
-    prepare_global = getattr(runner, "prepare_global", None)
-    global_preparation = prepare_global(docs, now) if prepare_global else None
-    for key, persona in personas.items():
-        pool = pool_with_needles(snapshot, key, docs, now) if needles else list(docs)
-        labels = load_labels(snapshot, key, include_needles=needles)
-        result = runner.build(persona, pool, now)
-        m = score_build(result, labels, events, pool, k=k, kind=kind, quiet=quiet)
-        per[key] = m
-        if verbose:
-            _print_persona(key, m, pool)
+    with client().track_run() as run_keys:
+        prepare_global = getattr(runner, "prepare_global", None)
+        global_preparation = prepare_global(docs, now) if prepare_global else None
+        for key, persona in personas.items():
+            pool = pool_with_needles(snapshot, key, docs, now) if needles else list(docs)
+            labels = load_labels(snapshot, key, include_needles=needles)
+            result = runner.build(persona, pool, now)
+            m = score_build(result, labels, events, pool, k=k, kind=kind, quiet=quiet)
+            per[key] = m
+            if verbose:
+                _print_persona(key, m, pool)
 
     summary = aggregate(per)
     # Historical S0's per-reader ceiling excluded preparation. Preserve that
@@ -67,7 +67,7 @@ def evaluate(runner_name: str, snapshot: str, persona_keys: list[str] | None = N
         summary["global_preparation"] = global_preparation
     if verbose:
         _print_summary(runner.name, snapshot, summary)
-    keys = sorted(set(client().touched) - touched_before) if not write else sorted(client().touched)
+    keys = sorted(run_keys)
     protocol = getattr(runner, "protocol", "production-feed-v1")
     doc = {"runner": runner.name, "protocol": protocol, "snapshot": snapshot, "k": k, "summary": summary, "per_persona": per,
            "cache_keys": keys}
@@ -118,7 +118,7 @@ def _print_summary(runner: str, snapshot: str, s: dict) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Evaluate a feed system against labelled snapshots")
-    ap.add_argument("--runner", default="prod", choices=["prod", "prod-fallback", "proto", "proto-bm25", "proto-s0-legacy-v1"])
+    ap.add_argument("--runner", default="prod", choices=["prod", "prod-keyed", "prod-fallback", "proto", "proto-bm25", "proto-s0-legacy-v1"])
     ap.add_argument("--snapshot")
     ap.add_argument("--all-snapshots", action="store_true")
     ap.add_argument("--persona", nargs="*")

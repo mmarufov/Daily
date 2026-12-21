@@ -2,6 +2,7 @@
 
 import { AnimatedDetails } from '@/components/AnimatedDetails'
 
+import { useSearchParams } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 
 import type { CatalogCase, LiveOutcome, ProgressEvent, RunStatusBody } from '@/lib/lab/live'
@@ -63,7 +64,12 @@ export function LabRunner({
 }) {
   const [presetId, setPresetId] = useState(presets[0]?.id ?? '')
   const [source, setSource] = useState(presets[0]?.source ?? '')
-  const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
+  const linked = useSearchParams().get('run')
+  const [phase, setPhase] = useState<Phase>(() =>
+    linked && RUN_ID.test(linked)
+      ? { kind: 'watching', runId: linked, sentAt: null, status: 'starting', progress: null, outcome: null, finished: false, lost: null, left: null }
+      : { kind: 'idle' },
+  )
   const leavingEditor = useRef(false)
   const editorRef = useRef<HTMLTextAreaElement>(null)
   const [presetView, setPresetView] = useState(0)
@@ -82,14 +88,7 @@ export function LabRunner({
     editor.scrollTop = Math.max(0, parseLine - 1) * lineHeight
   }, [presetId, presetView, presets])
 
-  // A link to a run brings the page back to it.
-  useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('run')
-    if (id !== null && RUN_ID.test(id)) {
-      setPhase({ kind: 'watching', runId: id, sentAt: null, status: 'starting', progress: null, outcome: null, finished: false, lost: null, left: null })
-    }
-  }, [])
-
+  const resumed = phase.kind === 'watching' && phase.sentAt === null
   const runId = phase.kind === 'watching' ? phase.runId : null
   useEffect(() => {
     if (runId === null) return
@@ -102,8 +101,9 @@ export function LabRunner({
 
     const poll = async () => {
       try {
-        const response = await fetch(`/api/lab/run/${runId}`, { signal: controller.signal, cache: 'no-store' })
-        if (response.status === 404) {
+        const response = await fetch(`/api/lab/run/${runId}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), cache: 'no-store' })
+        // A just-started workflow may take a few seconds to appear in the store.
+        if (response.status === 404 && (resumed || Date.now() - began >= 10_000)) {
           update({ finished: true, lost: 'There is no run with that id.' })
           return
         }
@@ -132,7 +132,7 @@ export function LabRunner({
       controller.abort()
       if (timer !== undefined) clearTimeout(timer)
     }
-  }, [runId])
+  }, [runId, resumed])
 
   async function run() {
     setPhase({ kind: 'starting' })
@@ -140,15 +140,16 @@ export function LabRunner({
     try {
       response = await fetch('/api/lab/run', {
         method: 'POST',
+        signal: AbortSignal.timeout(30_000),
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ candidate_id: 'visitor', source }),
       })
     } catch {
-      setPhase({ kind: 'unavailable', message: 'The request did not reach the server. Nothing was started.' })
+      setPhase({ kind: 'unavailable', message: 'The server did not confirm the start. A run may still be in progress.' })
       return
     }
     const body = (await response.json().catch(() => ({}))) as Record<string, unknown>
-    if (response.status === 202 && typeof body.run_id === 'string') {
+    if (response.status === 202 && typeof body.run_id === 'string' && RUN_ID.test(body.run_id)) {
       window.history.replaceState(null, '', `?run=${body.run_id}#run`)
       setPhase({
         kind: 'watching',
@@ -169,7 +170,7 @@ export function LabRunner({
     }
     setPhase({
       kind: 'unavailable',
-      message: typeof body.error === 'string' ? body.error : `The server answered ${response.status}. Nothing was started.`,
+      message: typeof body.error === 'string' ? body.error : `The server answered ${response.status} without confirming a run.`,
     })
   }
 
@@ -353,7 +354,7 @@ function Status({ phase }: { phase: Phase }) {
   if (phase.kind === 'unavailable') {
     return (
       <>
-        <p className="lab-status-title lab-console-warning">Not started</p>
+        <p className="lab-status-title lab-console-warning">Run unavailable</p>
         <p>{phase.message}</p>
       </>
     )

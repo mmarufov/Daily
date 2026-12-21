@@ -106,9 +106,7 @@ private extension NewsArticle {
     VStack(spacing: 0) {
         ForEach(0..<3, id: \.self) { _ in
             StoryRow(article: .storyRowPreview)
-            Rectangle()
-                .fill(EditionPalette.sepia)
-                .frame(height: EditionPalette.hairlineWidth)
+            EditionDivider()
         }
     }
     .background(EditionPalette.paper)

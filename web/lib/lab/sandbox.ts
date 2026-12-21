@@ -113,6 +113,20 @@ const PROBES: readonly {
   },
 ]
 
+export async function collectOutput(
+  logs: AsyncIterable<{ stream: 'stdout' | 'stderr'; data: string }>,
+  limit = SANDBOX_LIMITS.max_output_bytes,
+): Promise<{ stdout: string; stderr: string }> {
+  const output = { stdout: '', stderr: '' }
+  let bytes = 0
+  for await (const { stream, data } of logs) {
+    bytes += Buffer.byteLength(data)
+    if (bytes > limit) throw new Error(`sandbox output exceeded ${limit} bytes`)
+    output[stream] += data
+  }
+  return output
+}
+
 export interface RunInSandboxOptions {
   readonly candidateSource: string
   readonly files: readonly UploadedFile[]
@@ -165,7 +179,7 @@ export async function runInSandbox(options: RunInSandboxOptions): Promise<Sandbo
     ])
     const wallClockMs = Date.now() - ranAt
 
-    const [stdout, stderr] = await Promise.all([result.stdout(), result.stderr()])
+    const { stdout, stderr } = await collectOutput(result.logs())
 
     // Read records from stdout. The candidate shares the harness process and can forge guest files.
     const recordsJson = result.exitCode === 0 ? unframe(stdout, frame) : null
@@ -175,7 +189,8 @@ export async function runInSandbox(options: RunInSandboxOptions): Promise<Sandbo
     for (const probe of PROBES) {
       const [cmd, ...args] = probe.argv
       const probeResult = await sandbox.runCommand(cmd as string, args)
-      const out = `${await probeResult.stdout()}${await probeResult.stderr()}`.trim()
+      const probeOutput = await collectOutput(probeResult.logs(), 16_384)
+      const out = `${probeOutput.stdout}${probeOutput.stderr}`.trim()
       isolation.push({
         name: probe.name,
         command: probe.argv.join(' '),

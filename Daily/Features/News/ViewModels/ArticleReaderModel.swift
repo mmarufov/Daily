@@ -1,3 +1,4 @@
+import DailyAPI
 import Foundation
 import Combine
 
@@ -73,11 +74,19 @@ final class ArticleReaderModel: ObservableObject {
     private var operation: UInt64 = 0
     private var expiryTask: Task<Void, Never>?
     private var loadInFlight = false
+    private var revoked = false
 
     private let originalArticle: NewsArticle
     private let fetchArticle: FetchArticle
 
+    func membershipRevoked() {
+        invalidate()
+        revoked = true
+        state = .unavailable(state.article, message: "This story changed. Return to your edition for the latest version.")
+    }
+
     func invalidate() {
+        guard !revoked else { return }
         operation &+= 1
         expiryTask?.cancel()
         loadInFlight = false; isRevalidating = false; isSavedBody = false
@@ -111,7 +120,7 @@ final class ArticleReaderModel: ObservableObject {
         isCurrent: @escaping @MainActor () -> Bool = { true },
         accept: @escaping @MainActor (ArticleReaderCacheDisposition) async -> Bool = { _ in true }
     ) async -> ArticleReaderCacheDisposition {
-        guard !loadInFlight, isCurrent() else { return .none }
+        guard !revoked, !loadInFlight, isCurrent() else { return .none }
         loadInFlight = true
         operation &+= 1
         let intent = operation
@@ -283,6 +292,12 @@ final class ArticleReaderModel: ObservableObject {
     }
 
     static func isAuthenticationFailure(_ error: Error) -> Bool {
+        if let apiError = error as? DailyAPIError {
+            switch apiError {
+            case .unauthorized, .undocumented(statusCode: 403): return true
+            default: return false
+            }
+        }
         let nsError = error as NSError
         return nsError.domain == "BackendService" && [401, 403].contains(nsError.code)
     }

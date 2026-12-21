@@ -47,7 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="frame site-footer-inner">
             <div>
               <Link href="/" className="site-brand"><Brand /></Link>
-              <p>News editions shaped around a reader's interests.<br />Daily Lab tests the parsers behind the pipeline.</p>
+              <p>News editions shaped around a reader&apos;s interests.<br />Daily Lab tests the parsers behind the pipeline.</p>
             </div>
             <div className="footer-links">
               <Link href="/reader" prefetch={false}>Read an edition</Link>

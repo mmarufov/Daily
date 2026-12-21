@@ -19,6 +19,7 @@ import math
 import os
 import threading
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -193,6 +194,16 @@ class CachingOpenAI:
         self.touched: set[str] = set()
         self.chat = _Chat(self)
         self.embeddings = SimpleNamespace(create=self._embed_create)
+
+    @contextmanager
+    def track_run(self):
+        """Collect keys for one sequential replay, including hits from prior runs."""
+        previous, self.touched = self.touched, set()
+        try:
+            yield self.touched
+        finally:
+            previous.update(self.touched)
+            self.touched = previous
 
     # -- real client -------------------------------------------------------
     def real(self) -> Any:

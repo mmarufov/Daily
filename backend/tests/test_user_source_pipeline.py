@@ -57,6 +57,20 @@ class UserSourcePipelineTests(unittest.TestCase):
 
         self.assertEqual(state["status"], "needs_build")
 
+    def test_cached_irrelevant_duplicate_with_image_cannot_displace_relevant_story(self):
+        uid = str(uuid.uuid4())
+        edition = str(uuid.uuid4())
+        eligible = {"id": str(uuid.uuid4()), "url": "https://example.com/launch", "relevant": True,
+                    "relevance_score": 0.91, "feed_request_id": edition}
+        excluded = {**eligible, "id": str(uuid.uuid4()), "relevant": False, "relevance_score": 0.1,
+                    "image_url": "https://example.com/launch.jpg"}
+        with patch.object(user_source_pipeline, "_load_user_preferences", return_value=(None, None, None)), \
+             patch.object(user_source_pipeline, "_load_active_user_sources", return_value=[{}]), \
+             patch.object(user_source_pipeline, "_load_cached_feed", return_value=[eligible, excluded]):
+            state = user_source_pipeline.get_feed_state(object(), uid, limit=1)
+
+        self.assertEqual(state, {"status": "ready", "articles": [eligible], "feed_request_id": edition})
+
     def test_get_feed_state_ready_with_cached_articles(self):
         user_id = str(uuid.uuid4())
         cached_articles = [

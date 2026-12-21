@@ -172,3 +172,148 @@ def test_deduplicates_a_user_with_multiple_sources(conn):
     _insert_source(conn, user_id)
 
     assert app_main._active_users_with_sources(conn) == [user_id]
+
+
+def test_default_schema_can_record_telemetry_without_reader_tables(conn, monkeypatch):
+    monkeypatch.delenv("S5_READER_ENABLED", raising=False)
+    monkeypatch.delenv("S7_SERVING_ENABLED", raising=False)
+    from app.services.reader_feedback import ingest_events
+
+    uid = _insert_user(conn, active_recently=True)
+    aid = str(uuid.uuid4())
+    conn.execute("INSERT INTO public.articles(id,url,title) VALUES (%s,%s,'Test story')",
+                 (aid, f"https://example.com/{aid}"))
+    valid = {"article_id": aid, "type": "tap", "event_id": str(uuid.uuid4())}
+    stale = {**valid, "type": "impression", "feed_request_id": str(uuid.uuid4()), "position": 0}
+    unknown = {**valid, "article_id": str(uuid.uuid4()), "event_id": str(uuid.uuid4())}
+    result = ingest_events(conn, uid, {"events": [valid, stale, unknown]})
+    assert result == {"inserted": 1, "acknowledged": [valid["event_id"]], "rejected_indices": [1, 2]}
+    assert ingest_events(conn, uid, {"events": [valid]})["inserted"] == 0
+
+
+def _cache_candidates(conn, uid):
+    from app.services.article_content import ensure_article_content_schema
+
+    ensure_article_content_schema(conn)
+    source_url = f"https://example.com/{uid}/feed"
+    conn.execute("INSERT INTO public.user_sources (user_id,source_url,active) VALUES (%s,%s,true)",
+                 (uid, source_url))
+    candidates = []
+    for title in ("Football championship final", "Banking sector outlook"):
+        aid = str(uuid.uuid4())
+        conn.execute("INSERT INTO public.articles(id,url,title) VALUES (%s,%s,%s)",
+                     (aid, f"https://example.com/{aid}", title))
+        conn.execute("INSERT INTO public.article_source_links(article_id,source_url) VALUES (%s,%s)",
+                     (aid, source_url))
+        candidates.append({"id": aid, "_relevant": True, "_score": 0.75})
+    return candidates
+
+
+def test_cache_preserves_one_edition_across_auxiliary_calls_and_errors(conn):
+    from app.services.feed_service import _save_feed_cache
+    from app.services.user_source_pipeline import get_feed_state
+
+    uid, edition = str(_insert_user(conn, active_recently=True)), str(uuid.uuid4())
+    articles = _cache_candidates(conn, uid)
+    _save_feed_cache(conn, uid, articles, feed_request_id=edition)
+    _save_feed_cache(conn, uid, articles[:1])
+    state = get_feed_state(conn, uid)
+    assert state["feed_request_id"] == edition
+    assert {a["id"] for a in state["articles"]} == {a["id"] for a in articles}
+    with pytest.raises(psycopg.errors.InvalidTextRepresentation):
+        _save_feed_cache(conn, uid, [articles[0], {**articles[1], "_score": "broken"}],
+                         feed_request_id=str(uuid.uuid4()))
+    assert get_feed_state(conn, uid) == state
+
+
+def test_cache_excludes_rejected_or_deactivated_articles_at_publication_and_read(conn):
+    from app.services.feed_service import _save_feed_cache
+    from app.services.user_source_pipeline import get_feed_state
+
+    uid = _insert_user(conn, active_recently=True)
+    articles = _cache_candidates(conn, uid)
+    conn.execute("INSERT INTO public.reading_events(user_id,article_id,event_type) VALUES (%s,%s,'already_knew')",
+                 (uid, articles[0]["id"]))
+    published = _save_feed_cache(conn, uid, articles, feed_request_id=str(uuid.uuid4()))
+    assert published == articles[1:]
+    assert [a["id"] for a in get_feed_state(conn, uid)["articles"]] == [articles[1]["id"]]
+    conn.execute("UPDATE public.user_sources SET active=false WHERE user_id=%s", (uid,))
+    _insert_source(conn, uid)
+    assert get_feed_state(conn, uid)["status"] == "needs_build"
+    assert _save_feed_cache(conn, uid, articles, feed_request_id=str(uuid.uuid4())) == []
+
+
+def test_cache_rejects_inflight_edition_when_preferences_change(conn):
+    from app.services.feed_service import _save_feed_cache
+    from app.services.reader_repository import ReaderConflict
+
+    uid = _insert_user(conn, active_recently=True)
+    articles = _cache_candidates(conn, uid)
+    conn.execute("INSERT INTO public.user_preferences (user_id,completed,updated_at) VALUES (%s,true,now())", (uid,))
+    with pytest.raises(ReaderConflict):
+        _save_feed_cache(conn, uid, articles, feed_request_id=str(uuid.uuid4()), preferences_updated_at=None)
+
+
+def test_source_quality_uses_retained_reads_once_and_handles_numeric_averages(conn):
+    import asyncio
+    from app.services.source_quality import update_source_quality
+
+    uid = _insert_user(conn, active_recently=True)
+    article = _cache_candidates(conn, uid)[0]["id"]
+    conn.execute("UPDATE public.articles SET source_name='  Publisher  ' WHERE id=%s", (article,))
+    for event in ["impression"] * 5 + ["tap", "read"]:
+        conn.execute("INSERT INTO public.reading_events(user_id,article_id,event_type,duration_seconds) "
+                     "VALUES (%s,%s,%s,%s)", (uid, article, event, 60 if event == "read" else None))
+    for _ in range(2):
+        asyncio.run(update_source_quality(conn))
+        row = conn.execute("SELECT * FROM public.source_quality WHERE source_domain='publisher'").fetchone()
+        assert row["impressions"] == 5 and row["reads"] == 1
+        assert row["quality_score"] == pytest.approx(0.5)
+    conn.execute("INSERT INTO public.reading_events(user_id,article_id,event_type) VALUES (%s,%s,'impression')",
+                 (uid, article))
+    asyncio.run(update_source_quality(conn))
+    assert conn.execute("SELECT impressions FROM public.source_quality").fetchone()["impressions"] == 6
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_legacy_telemetry_uses_current_users_cache_only(conn, installed, monkeypatch):
+    from app.services import reader_repository, reader_feedback
+    from app.services.feed_service import _save_feed_cache
+
+    monkeypatch.delenv("S5_READER_ENABLED", raising=False)
+    monkeypatch.delenv("S7_SERVING_ENABLED", raising=False)
+    if installed:
+        reader_repository.install_schema(conn)
+        reader_feedback.install_schema(conn)
+    uid, edition = _insert_user(conn, active_recently=True), str(uuid.uuid4())
+    article, other = _cache_candidates(conn, uid)
+    _save_feed_cache(conn, uid, [article], feed_request_id=edition)
+    event = {"article_id": article["id"], "type": "impression", "event_id": str(uuid.uuid4()),
+             "position": 0, "feed_request_id": edition}
+    batch = {"events": [event, {**event, "feed_request_id": str(uuid.uuid4())},
+                        {**event, "article_id": other["id"]}]}
+    assert reader_feedback.ingest_events(conn, uid, batch) == {
+        "inserted": 1, "acknowledged": [event["event_id"]], "rejected_indices": [1, 2]}
+    assert reader_feedback.ingest_events(conn, uid, batch)["inserted"] == 0
+    stranger = _insert_user(conn, active_recently=True)
+    assert reader_feedback.ingest_events(conn, stranger, batch)["rejected_indices"] == [0, 1, 2]
+    assert reader_feedback.load_topic_exposure(conn, uid) == {}
+
+
+def test_default_cold_feed_build_and_cached_read_agree_after_feedback(conn, monkeypatch):
+    import asyncio
+    from app.services import feed_service
+    from app.services.user_source_pipeline import get_feed_state
+
+    monkeypatch.delenv("S5_READER_ENABLED", raising=False)
+    monkeypatch.delenv("S7_SERVING_ENABLED", raising=False)
+    monkeypatch.setattr(feed_service, "get_openai_service", lambda: pytest.fail("cold feed requested scoring"))
+    uid, edition = _insert_user(conn, active_recently=True), str(uuid.uuid4())
+    first, second = _cache_candidates(conn, uid)
+    conn.execute("UPDATE public.articles SET summary='Detailed reporting on this significant event.'")
+    conn.execute("INSERT INTO public.reading_events(user_id,article_id,event_type) VALUES (%s,%s,'not_relevant')",
+                 (uid, first["id"]))
+    fresh = asyncio.run(feed_service.get_personalized_feed(uid, conn, force_refresh=True, feed_request_id=edition))
+    cached = get_feed_state(conn, uid)
+    assert [a["id"] for a in fresh] == [a["id"] for a in cached["articles"]] == [second["id"]]
+    assert cached["feed_request_id"] == edition

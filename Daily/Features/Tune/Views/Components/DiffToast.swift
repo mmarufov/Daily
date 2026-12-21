@@ -15,6 +15,8 @@ import SwiftUI
 /// Per DESIGN.md motion spec: slide in 200ms, hold 2000ms, fade out 300ms.
 /// Zero-diff turns produce no toast — caller decides whether to instantiate.
 struct DiffToast: View {
+    @Environment(\.pixelLength) private var pixelLength
+
     /// e.g. "National news ↓ · Startups ↑ · Erlang +"
     let summary: String
     /// Pass `nil` to hide the Undo link.
@@ -57,7 +59,7 @@ struct DiffToast: View {
                 .fill(EditionPalette.paperSecondary)
                 .overlay(
                     RoundedRectangle(cornerRadius: AppCornerRadius.medium, style: .continuous)
-                        .stroke(EditionPalette.sepia, lineWidth: EditionPalette.hairlineWidth)
+                        .stroke(EditionPalette.sepia, lineWidth: pixelLength)
                 )
         )
     }

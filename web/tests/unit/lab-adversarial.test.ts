@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
 import { gradeStep } from '@/lib/lab/orchestration'
-import { unframe } from '@/lib/lab/sandbox'
+import { collectOutput, unframe } from '@/lib/lab/sandbox'
 import { projectForGuest, uploadSet } from '@/lib/lab/upload-set'
 
 /**
@@ -19,14 +19,16 @@ import { projectForGuest, uploadSet } from '@/lib/lab/upload-set'
  */
 
 const LAB = join(process.cwd(), '..', 'backend', 'lab')
-const PYTHON = join(process.cwd(), '..', 'backend', 'venv', 'bin', 'python')
-const havePython = existsSync(PYTHON)
+const VENV = join(process.cwd(), '..', 'backend', 'venv', 'bin', 'python')
+const PYTHON = existsSync(VENV) ? VENV : 'python3'
 
 describe('a candidate cannot hand the grader evidence it wrote itself', () => {
-  it.runIf(havePython)('sees no argv, so it cannot find the output path', () => {
+  it('sees no argv, so it cannot find the output path', ({ onTestFinished }) => {
     // The original: read `--out` from sys.argv, write a forged bundle there,
     // os._exit(0). parse() never ran and the forged file was graded.
-    const attack = join('/tmp', 'lab-attack-argv.py')
+    const dir = mkdtempSync(join(process.cwd(), 'lab-evidence', 'test-'))
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+    const attack = join(dir, 'candidate.py')
     writeFileSync(
       attack,
       [
@@ -51,7 +53,7 @@ describe('a candidate cannot hand the grader evidence it wrote itself', () => {
   })
 
   it('takes records from framed stdout, never from a guest file', () => {
-    const source = require('node:fs').readFileSync(join(process.cwd(), 'lib', 'lab', 'sandbox.ts'), 'utf8') as string
+    const source = readFileSync(join(process.cwd(), 'lib', 'lab', 'sandbox.ts'), 'utf8') as string
     const code = source.split('\n').filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join('\n')
     // `readFile` off the sandbox is how the forged bundle used to arrive.
     expect(code).not.toMatch(/sandbox\.readFile/)
@@ -124,8 +126,25 @@ describe('the guest is never told the answers', () => {
   })
 })
 
+describe('sandbox output', () => {
+  it('bounds combined UTF-8 bytes before retaining output', async () => {
+    async function* logs() {
+      yield { stream: 'stdout' as const, data: 'é' }
+      yield { stream: 'stderr' as const, data: 'ok' }
+    }
+    await expect(collectOutput(logs(), 4)).resolves.toEqual({ stdout: 'é', stderr: 'ok' })
+    await expect(collectOutput(logs(), 3)).rejects.toThrow(/exceeded 3 bytes/)
+  })
+
+  it('reports malformed records as a failed evaluation', async () => {
+    const result = await gradeStep('{', null)
+    expect(result.verdict).toBe('failed')
+    expect(result.reason).toContain('invalid JSON')
+  })
+})
+
 describe('a failure never resolves to acceptance', () => {
-  const records = require('node:fs').readFileSync(join(LAB, 'records', 'keyed-v2.json'), 'utf8') as string
+  const records = readFileSync(join(LAB, 'records', 'keyed-v2.json'), 'utf8') as string
 
   it('refuses to grade records when the step that produced them failed', async () => {
     // The original: gradeStep consulted `failure` only when records were
@@ -140,7 +159,7 @@ describe('a failure never resolves to acceptance', () => {
   })
 
   it('checks isolation before it keeps the records, not after', () => {
-    const source = require('node:fs').readFileSync(
+    const source = readFileSync(
       join(process.cwd(), 'lib', 'lab', 'orchestration.ts'),
       'utf8',
     ) as string
@@ -156,7 +175,7 @@ describe('a failure never resolves to acceptance', () => {
   })
 
   it('consults the failure before it consults the records', () => {
-    const source = require('node:fs').readFileSync(
+    const source = readFileSync(
       join(process.cwd(), 'lib', 'lab', 'orchestration.ts'),
       'utf8',
     ) as string

@@ -5,6 +5,7 @@
 //  Created by Muhammadjon on 11/4/25.
 //
 
+import DailyAPI
 import SwiftUI
 
 struct MainTabView: View {
@@ -55,7 +56,7 @@ struct MainTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: .discussArticle)) { notification in
             if let article = notification.object as? NewsArticle {
                 Task {
-                    await tuneViewModel.startArticleDiscussion(article)
+                    guard await tuneViewModel.startArticleDiscussion(article) else { return }
                     withAnimation {
                         selectedTab = .tune
                     }
@@ -76,7 +77,10 @@ struct MainTabView: View {
         // and let the next attempt resolve.
         do {
             let prefs = try await BackendService.shared.fetchUserPreferences(accessToken: token)
-            if !prefs.completed {
+            // `completed` is optional on the generated type because the schema
+            // gives it a default rather than requiring it. Absent is not the
+            // same as false here: only an explicit false forces onboarding.
+            if prefs.completed == false {
                 showOnboarding = true
             }
         } catch {

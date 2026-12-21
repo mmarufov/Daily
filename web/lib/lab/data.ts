@@ -1,7 +1,7 @@
 /**
  * Server-side loading for the Lab.
  *
- * The committed export under `public/lab/` is the source. Unlike the
+ * The committed export under `public/lab-artifacts/` is the source. Unlike the
  * evaluation artifacts there is no Blob fallback yet, and saying so is cheaper
  * than pretending: a publication path that has never run is not a feature.
  *
@@ -12,6 +12,8 @@
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+
+import { readVerifiedRun } from '../export-integrity'
 
 import {
   parseLabManifest,
@@ -38,9 +40,9 @@ export async function loadLabIndex(): Promise<LabIndex> {
   }
 }
 
-export async function loadLabRun(file: string): Promise<LabRun | null> {
+export async function loadLabRun(entry: LabManifest['entries'][number]): Promise<LabRun | null> {
   try {
-    const raw = JSON.parse(await readFile(join(DIR, file), 'utf8')) as unknown
+    const raw = readVerifiedRun(await readFile(join(DIR, entry.file)), entry)
     const parsed = parseLabRun(raw)
     return parsed.ok ? parsed.value : null
   } catch {

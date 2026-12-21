@@ -27,13 +27,14 @@ final class AuthService: ObservableObject {
         identityCleanup: LiveAuthIdentityCleaner(),
         providerSignOut: GoogleAuthProviderSigner(),
         restoresSession: restoresLiveSession,
-        accountAPI: LiveAccountAPI(baseURL: AppConfig.backendURL, urlSession: makeSession())
+        accountAPI: LiveAccountAPI(baseURL: AppConfig.backendURL, urlSession: makeSession(resourceTimeout: 20))
     )
 
     private static var restoresLiveSession: Bool {
         #if DEBUG
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || ProcessInfo.processInfo.arguments.contains("--s2-reader-ui-test") { return false }
+            || ProcessInfo.processInfo.arguments.contains("--s2-reader-ui-test")
+            || ProcessInfo.processInfo.arguments.contains("--preferences-ui-test") { return false }
         #endif
         return true
     }
@@ -58,10 +59,10 @@ final class AuthService: ObservableObject {
     /// Session identity, including A → B → A transitions. Never compare tokens alone.
     var sessionGeneration: UInt64 { transitionGeneration }
 
-    private static func makeSession() -> URLSession {
+    private static func makeSession(resourceTimeout: TimeInterval = 8) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 5
-        configuration.timeoutIntervalForResource = 8
+        configuration.timeoutIntervalForResource = resourceTimeout
         configuration.waitsForConnectivity = false
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
@@ -136,7 +137,10 @@ final class AuthService: ObservableObject {
             transitionToUnauthenticated(signOutProvider: true)
             return
         }
+        let generation = transitionGeneration
         try await accountAPI.deleteAccount(accessToken: token)
+        // A delayed confirmation belongs to the session that initiated deletion.
+        guard generation == transitionGeneration else { return }
         transitionToUnauthenticated(signOutProvider: true)
     }
 
@@ -327,7 +331,14 @@ struct LiveAuthIdentityCleaner: AuthIdentityCleaning {
 /// `BackendService`: they must keep working while the app is tearing its own
 /// authenticated state down, and they are the only two requests whose whole
 /// purpose is to invalidate the credential they carry.
-protocol AccountAPI: Sendable {
+/// `nonisolated` is explicit rather than inferred. The app target sets
+/// `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` and the test targets do not, so
+/// leaving it off made this protocol `@MainActor` on one side of the module
+/// boundary and not the other, and `AccountAPIRecorder` in `AuthServiceTests`
+/// stopped compiling as soon as anything else changed the test target's
+/// imports. These two calls are the ones that must keep working off the main
+/// actor while it is being torn down, so nonisolated is also what they mean.
+nonisolated protocol AccountAPI: Sendable {
     func revokeSession(accessToken: String) async throws
     func deleteAccount(accessToken: String) async throws
 }

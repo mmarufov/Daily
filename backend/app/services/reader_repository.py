@@ -141,6 +141,19 @@ def _queue(conn, user_id, row, kind):
         (user_id, row["generation"], row["revision"], kind, Jsonb({})))
 
 
+def _clear_passive_signals(conn, user_id, intent_ids=None):
+    # Both writers hold the reader lock. An edit can reuse an intent UUID
+    # with a different meaning, so remove its old counters in this transaction.
+    for table in ("reader_topic_exposure", "reader_topic_engagement"):
+        exists = conn.execute("SELECT to_regclass(%s) AS relation", ("public." + table,)).fetchone()
+        if exists and exists["relation"]:
+            query = "DELETE FROM public." + table + " WHERE user_id=%s"
+            if intent_ids is None:
+                conn.execute(query, (user_id,))
+            else:
+                conn.execute(query + " AND topic_key=ANY(%s)", (user_id, intent_ids))
+
+
 def mutate_reader(conn, user_id: str, request: dict) -> dict:
     with conn.transaction():
         command, row, digest, replay = _begin_operation(conn, user_id, request, "patch")
@@ -161,6 +174,9 @@ def mutate_reader(conn, user_id: str, request: dict) -> dict:
             before_queries = {i["id"]: intent_semantic_hash(i) for i in before["intents"]}
             after_queries = {i["id"]: intent_semantic_hash(i) for i in profile["intents"]}
             if before_queries != after_queries:
+                changed = [key for key, digest in before_queries.items() if after_queries.get(key) != digest]
+                if changed:
+                    _clear_passive_signals(conn, user_id, changed)
                 _queue(conn, user_id, row, "embeddings")
                 _queue(conn, user_id, row, "source_reconcile")
             elif before["policies"] != profile["policies"] or before["languages"] != profile["languages"]:
@@ -185,6 +201,7 @@ def reset_learning(conn, user_id: str, request: dict, *, cleanup=None) -> dict:
                 # (an unmigrated user_feedback_signals with orphaned rows).
                 # One cast strategy for all three tables, no per-table branch.
                 conn.execute("DELETE FROM public." + table + " WHERE user_id::text=%s", (str(user_id),))
+        _clear_passive_signals(conn, user_id)
         conn.execute("UPDATE public.user_preferences SET behavior_cache=NULL WHERE user_id=%s", (user_id,))
         conn.execute("DELETE FROM public.reader_jobs WHERE user_id=%s", (user_id,))
         if cleanup:

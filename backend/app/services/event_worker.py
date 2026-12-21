@@ -14,6 +14,7 @@ import signal
 
 from . import event_repository as repo
 from .event_provider import OpenAIEventProvider, ProviderFailure
+from .worker_runtime import database_call, process_batch
 
 logger = logging.getLogger(__name__)
 
@@ -27,26 +28,7 @@ class EventWorker:
         self.stop = asyncio.Event()
 
     async def db(self, function, *args, **kwargs):
-        def operation():
-            with self.pool.connection() as connection:
-                return function(connection, *args, **kwargs)
-        operation_task = asyncio.create_task(asyncio.to_thread(operation))
-        try:
-            return await asyncio.shield(operation_task)
-        except asyncio.CancelledError:
-            # A thread cannot be cancelled. Wait for the bounded SQL operation
-            # to release its checkout before shutdown closes the pool. A spend
-            # reservation committed during cancellation remains conservatively held.
-            while not operation_task.done():
-                try:
-                    await asyncio.shield(operation_task)
-                except asyncio.CancelledError:
-                    continue
-                except Exception:
-                    break
-            if operation_task.done() and not operation_task.cancelled():
-                operation_task.exception()
-            raise
+        return await database_call(self.pool, function, *args, **kwargs)
 
     async def process(self, job):
         repository = self.repository
@@ -126,21 +108,7 @@ class EventWorker:
         await self.db(repository.scan, limit=100)
         await self.db(repository.reap)
         jobs = await self.db(repository.claim, limit=self.concurrency)
-        # Repository validates/fairly bounds claims. Do not silently slice and
-        # leave already-leased excess jobs behind if that contract regresses.
-        if len(jobs) > self.concurrency:
-            raise ValueError("claim exceeded worker concurrency")
-        tasks = [asyncio.create_task(self.process(job)) for job in jobs]
-        try:
-            await asyncio.gather(*tasks)
-        finally:
-            # gather does not cancel siblings when one DB failure escapes. Drain
-            # all children before another tick or closing the connection pool.
-            for task in tasks:
-                if not task.done() and not task.cancelling():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-        return len(jobs)
+        return await process_batch(jobs, self.process, self.concurrency)
 
     async def run(self):
         await self.db(self.repository.check_schema)

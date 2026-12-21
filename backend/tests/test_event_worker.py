@@ -17,6 +17,8 @@ importlib.import_module("httpx")
 
 from app.services import event_worker
 from app.services.event_worker import EventWorker
+from app.services.reader_worker import ReaderWorker
+from app.services.understanding_worker import UnderstandingWorker
 from app.services.event_provider import ProviderFailure
 
 
@@ -240,9 +242,14 @@ async def test_stop_cancels_provider_and_drains_children():
 
 
 @pytest.mark.asyncio
-async def test_tick_error_cancels_siblings_before_returning():
-    h = Harness()
-    h.results["claim"] = [{"id": "fail"}, {"id": "wait"}]
+@pytest.mark.parametrize("worker_type", [EventWorker, ReaderWorker, UnderstandingWorker])
+async def test_tick_error_cancels_siblings_before_returning(worker_type, monkeypatch):
+    monkeypatch.setenv("S5_WORKER_ENABLED", "true")
+    worker = worker_type(None, None, concurrency=2)
+    async def db(function, *args, **kwargs):
+        if function.__name__ == "claim":
+            return [{"id": "fail"}, {"id": "wait"}]
+    worker.db = db
     waiting = asyncio.Event()
     drained = asyncio.Event()
     async def process(job):
@@ -254,9 +261,9 @@ async def test_tick_error_cancels_siblings_before_returning():
             await asyncio.Event().wait()
         finally:
             drained.set()
-    h.worker.process = process
+    worker.process = process
     with pytest.raises(RuntimeError):
-        await h.worker.tick()
+        await worker.tick()
     assert drained.is_set()
 
 
@@ -296,9 +303,10 @@ async def test_real_checkout_adapter_releases_connection_before_network():
 
 
 @pytest.mark.asyncio
-async def test_cancelled_database_thread_is_drained_before_checkout_release():
+@pytest.mark.parametrize("worker_type", [EventWorker, ReaderWorker, UnderstandingWorker])
+async def test_cancelled_database_thread_is_drained_before_checkout_release(worker_type):
     pool = Pool()
-    worker = EventWorker(pool, None, repository=fake_repository())
+    worker = worker_type(pool, None)
     entered = threading.Event()
     release = threading.Event()
     def operation(conn):

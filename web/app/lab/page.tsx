@@ -1,6 +1,7 @@
 import { AnimatedDetails } from '@/components/AnimatedDetails'
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { Suspense } from 'react'
 import { OffendingCase } from '@/components/LabOffendingCase'
 import { LabRunner } from '@/components/LabRunner'
 import { VerdictBadge } from '@/components/LabVerdict'
@@ -29,12 +30,14 @@ export default async function LabPage() {
         <p className="eyebrow">Daily Lab</p>
         <h1>Test a scoring parser.</h1>
         <div className="lab-intro-copy">
-          <p>Run a parser for Daily's scoring responses against {catalog.length} cases in Vercel Sandbox. Inspect the failure, then edit it.</p>
+          <p>Run a parser for Daily&apos;s scoring responses against {catalog.length} cases in Vercel Sandbox. Inspect the failure, then edit it.</p>
           <Link className="text-link" href="/engineering">Case study <span aria-hidden="true">↗</span></Link>
         </div>
       </section>
       <section id="run" className="scroll-mt-6" aria-label="Run a parser">
-        <LabRunner presets={presets} catalog={catalog} limits={limitsLine} maxBytes={MAX_SOURCE_BYTES} />
+        <Suspense fallback={<p role="status">Loading the parser editor…</p>}>
+          <LabRunner presets={presets} catalog={catalog} limits={limitsLine} maxBytes={MAX_SOURCE_BYTES} />
+        </Suspense>
       </section>
       <section className="support-disclosures" aria-label="Supporting records">
         {manifest === null ? <p role="status">The published run inventory is unavailable.</p> : null}

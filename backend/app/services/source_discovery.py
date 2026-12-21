@@ -694,6 +694,7 @@ async def discover_sources_for_user(
     interests: dict,
     ai_profile: str,
     *,
+    preferences_updated_at,
     user_profile_v2: dict | None = None,
     source_selection_brief: dict | None = None,
 ) -> dict:
@@ -759,20 +760,38 @@ async def discover_sources_for_user(
             scored["discovery_score"] = round(discovery_score, 4)
             scored_candidates.append(scored)
 
-        selected = _select_sources_for_profile(scored_candidates, profile_specificity)
+        from .reader_repository import ReaderConflict
+        with conn.transaction(), conn.cursor() as cur:
+            cur.execute("""SELECT id FROM public.users WHERE id = %s
+                           AND NOT COALESCE(is_deleted, false) FOR UPDATE""", (user_id,))
+            if cur.fetchone() is None:
+                raise ReaderConflict("reader_changed")
+            cur.execute("""SELECT updated_at FROM public.user_preferences
+                           WHERE user_id = %s AND completed FOR UPDATE""", (user_id,))
+            current = cur.fetchone()
+            if not current or current["updated_at"] != preferences_updated_at:
+                raise ReaderConflict("reader_changed")
+            # A reader can hide a source while the validation requests are in flight.
+            cur.execute("""SELECT DISTINCT link.source_url FROM public.reading_events event
+                           JOIN public.article_source_links link ON link.article_id = event.article_id
+                           WHERE event.user_id = %s AND event.event_type = 'hide_source'""", (user_id,))
+            hidden = {row["source_url"] for row in cur.fetchall()}
+            selected = _select_sources_for_profile(
+                [source for source in scored_candidates if source["url"] not in hidden],
+                profile_specificity,
+            )
+            if not selected:
+                logger.warning("User %s: discovery found 0 sources, keeping existing sources", user_id)
+                return {
+                    "sources_found": 0,
+                    "exact_sources": 0,
+                    "supporting_sources": 0,
+                    "profile_specificity": profile_specificity,
+                    "discovery_time_seconds": round(asyncio.get_running_loop().time() - started, 2),
+                    "sources": [],
+                }
 
-        if not selected:
-            logger.warning("User %s: discovery found 0 sources, keeping existing sources", user_id)
-            return {
-                "sources_found": 0,
-                "exact_sources": 0,
-                "supporting_sources": 0,
-                "profile_specificity": profile_specificity,
-                "discovery_time_seconds": round(asyncio.get_running_loop().time() - started, 2),
-                "sources": [],
-            }
-
-        with conn.cursor() as cur:
+            cur.execute("DELETE FROM public.briefing_cache WHERE user_id = %s", (user_id,))
             cur.execute("DELETE FROM public.user_sources WHERE user_id = %s", (user_id,))
             for index, source in enumerate(selected):
                 cur.execute(
@@ -882,10 +901,8 @@ async def discover_sources_for_user(
                 for source in selected
             ],
         }
-    except Exception as e:
-        logger.error("Source discovery failed for user %s: %s", user_id, e)
-        import traceback
-        traceback.print_exc()
+    except Exception:
+        logger.exception("Source discovery failed")
         raise
 
 

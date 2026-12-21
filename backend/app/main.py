@@ -1,17 +1,17 @@
 import os
 import hashlib
 import hmac
-import base64
+import secrets
 import time
 import asyncio
 import logging
-from contextlib import asynccontextmanager, contextmanager
-from datetime import datetime, timezone
+from contextlib import ExitStack, aclosing, asynccontextmanager, contextmanager
+from collections import OrderedDict
+import math
+from datetime import date, datetime, timezone
 from typing import Optional
 from urllib.parse import urlparse
 
-import jwt
-import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Header, Depends, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -40,6 +40,18 @@ logger = logging.getLogger(__name__)
 import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+from app.api_models import (
+    FeedResponse,
+    UserPreferences,
+    UserPreferencesUpdate,
+    error_responses,
+)
+from app.security import require_bearer_token
+from app.oauth import (
+    verify_apple_identity_token as _verify_apple_identity_token,
+    verify_google_id_token as _verify_google_id_token,
+)
+from app.services.account_lifecycle import hash_token
 from app.services import chat_repository
 from app.services.reader_repository import ReaderConflict
 from app.services.chat_service import ChatService
@@ -573,29 +585,38 @@ async def lifespan(app):
     per_user_task = asyncio.create_task(_per_user_refresh_loop())
     prewarm_task = asyncio.create_task(_prewarm_loop())
     account_task = asyncio.create_task(_account_maintenance_loop())
-    yield
-    for t in (ingestion_task, quality_task, evolution_task, per_user_task, prewarm_task, account_task):
-        t.cancel()
+    tasks = (ingestion_task, quality_task, evolution_task, per_user_task, prewarm_task, account_task)
+    try:
+        yield
+    finally:
+        _schema_ready = False
+        for task in tasks:
+            task.cancel()
         try:
-            await t
-        except asyncio.CancelledError:
-            pass
-    from app.services.retrieval_runtime import shutdown as shutdown_retrieval
-    if not await shutdown_retrieval():
-        logger.warning("S6 workers are still draining; their connections remain exclusively owned")
-    # Fire-and-forget shadow observation tasks (_observe_s6_retrieval) are not
-    # covered by shutdown_retrieval: that only drains ShadowRunner's own S6
-    # thread pool, not main.py's own Task objects or the S7 ranking_service
-    # path (which has its own ~20s internal deadline). Without this, pool.close()
-    # below can run while one is still mid-query, which psycopg_pool answers
-    # with PoolClosed -- silently swallowed by _run_shadow_observation's own
-    # except Exception, but a real, avoidable race on every deploy/restart.
-    await _drain_shadow_observation_tasks()
-    pool.close()
+            for outcome in await asyncio.gather(*tasks, return_exceptions=True):
+                if isinstance(outcome, Exception):
+                    logger.error("Background task failed", exc_info=outcome)
+            from app.services.retrieval_runtime import shutdown as shutdown_retrieval
+            if not await shutdown_retrieval():
+                logger.warning("S6 workers are still draining")
+            await _drain_shadow_observation_tasks()
+        finally:
+            pool.close()
 
 
 _ENV = os.getenv("ENVIRONMENT", "production").lower()
 _DOCS_ENABLED = _ENV != "production"
+
+def _operation_id(route) -> str:
+    """Use the handler name as the operation ID.
+
+    FastAPI's default composes path and method into the ID, so `GET /feed`
+    becomes `get_feed_feed_get` and a generated Swift client gets a method of
+    that name. The handler name alone reads correctly on both sides.
+    Uniqueness is asserted in `tests/test_openapi_contract.py`.
+    """
+    return route.name
+
 
 app = FastAPI(
     title="Daily API",
@@ -605,6 +626,8 @@ app = FastAPI(
     docs_url="/docs" if _DOCS_ENABLED else None,
     redoc_url="/redoc" if _DOCS_ENABLED else None,
     openapi_url="/openapi.json" if _DOCS_ENABLED else None,
+    generate_unique_id_function=_operation_id,
+    servers=[{"url": "https://daily-backend.fly.dev", "description": "production"}],
 )
 chat_service = ChatService()
 
@@ -620,17 +643,98 @@ if _cors_origins:
     )
 
 
+class _BodyLimit:
+    """Count bytes as the request is read, including chunked uploads."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        remaining = _MAX_BODY_BYTES
+
+        async def limited_receive():
+            nonlocal remaining
+            message = await receive()
+            if message["type"] == "http.request":
+                remaining -= len(message.get("body", b""))
+                if remaining < 0:
+                    raise HTTPException(413, "Request body too large")
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+
+_MAX_BODY_BYTES = 1_048_576
+app.add_middleware(_BodyLimit)
+
+
+# Per-worker sliding windows. Group dynamic IDs under their route prefix.
+_RL_BUCKETS: OrderedDict[tuple[str, str], list[float]] = OrderedDict()
+_RL_RULES: tuple[tuple[str, int, int], ...] = (
+    # (path-prefix, max_requests, window_seconds)
+    ("/auth/", 30, 60),
+    # Deletion fans out across ~25 cascading tables. Nothing legitimate calls it
+    # more than once, and a retry storm would be the expensive kind.
+    ("/user/account", 5, 60),
+    ("/user/preferences", 30, 60),
+    ("/chat", 60, 60),
+    ("/briefing", 20, 60),
+    ("/search/", 60, 60),
+    ("/sources/discover", 10, 60),
+    ("/feed", 120, 60),
+)
+
+
+def _rate_limit_rule(path: str) -> tuple[str, int, int] | None:
+    for prefix, limit, window in _RL_RULES:
+        if path.startswith(prefix):
+            return prefix, limit, window
+    return None
+
+
+@app.middleware("http")
+async def _rate_limit(request: Request, call_next):
+    rule = _rate_limit_rule(request.url.path)
+    if rule is not None:
+        prefix, limit, window = rule
+        client_ip = request.client.host if request.client else "unknown"
+        if os.getenv("FLY_APP_NAME"):
+            client_ip = request.headers.get("fly-client-ip") or client_ip
+        key = (client_ip, prefix)
+        now = time.monotonic()
+        bucket = _RL_BUCKETS.setdefault(key, [])
+        _RL_BUCKETS.move_to_end(key)
+        cutoff = now - window
+        # Drop expired entries
+        while bucket and bucket[0] <= cutoff:
+            bucket.pop(0)
+        if len(bucket) >= limit:
+            retry_after = max(1, math.ceil(window - (now - bucket[0])))
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Too Many Requests"},
+                headers={"Retry-After": str(retry_after), "Cache-Control": "private, no-store"},
+            )
+        bucket.append(now)
+        # Cheap GC: bound the global dict size
+        if len(_RL_BUCKETS) > 50_000:
+            _RL_BUCKETS.popitem(last=False)
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def _security_headers(request: Request, call_next):
     """Apply security headers and bound request body size on every response."""
-    # 1MB body cap (auth tokens are <8KB; nothing legitimate sends megabytes)
-    cl = request.headers.get("content-length")
-    if cl and cl.isdigit() and int(cl) > 1_048_576:
-        return JSONResponse(status_code=413, content={"detail": "Request body too large"})
     started = time.monotonic()
-    response = await call_next(request)
+    length = request.headers.get("content-length")
+    if length is not None and (not length.isascii() or not length.isdigit()):
+        response = JSONResponse(status_code=400, content={"detail": "Invalid Content-Length"})
+    elif length and (len(length) > 10 or int(length) > _MAX_BODY_BYTES):
+        response = JSONResponse(status_code=413, content={"detail": "Request body too large"})
+    else:
+        response = await call_next(request)
+    response.headers["Cache-Control"] = "private, no-store"
     if request.url.path == '/feed' or request.url.path.startswith('/feed/'):
-        response.headers['Cache-Control'] = 'private, no-store'
         logger.info("S9 response method=%s status=%s elapsed_ms=%.1f bytes=%s",
                     request.method, response.status_code, (time.monotonic()-started)*1000,
                     response.headers.get('content-length', 'streamed'))
@@ -641,57 +745,6 @@ async def _security_headers(request: Request, call_next):
     if "Server" in response.headers:
         del response.headers["Server"]
     return response
-
-
-# Simple per-IP token-bucket rate limiter. Avoids slowapi dep in requirements.txt.
-_RL_BUCKETS: dict[tuple[str, str], list[float]] = {}
-_RL_RULES: tuple[tuple[str, int, int], ...] = (
-    # (path-prefix, max_requests, window_seconds)
-    ("/auth/", 30, 60),
-    # Deletion fans out across ~25 cascading tables. Nothing legitimate calls it
-    # more than once, and a retry storm would be the expensive kind.
-    ("/user/account", 5, 60),
-    ("/chat", 60, 60),
-    ("/search/", 60, 60),
-    ("/sources/discover", 10, 60),
-    ("/feed", 120, 60),
-)
-
-
-def _rate_limit_rule(path: str) -> tuple[int, int] | None:
-    for prefix, limit, window in _RL_RULES:
-        if path.startswith(prefix):
-            return limit, window
-    return None
-
-
-@app.middleware("http")
-async def _rate_limit(request: Request, call_next):
-    rule = _rate_limit_rule(request.url.path)
-    if rule is not None:
-        limit, window = rule
-        client_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
-            request.client.host if request.client else "unknown"
-        )
-        key = (client_ip, request.url.path)
-        now = time.monotonic()
-        bucket = _RL_BUCKETS.setdefault(key, [])
-        cutoff = now - window
-        # Drop expired entries
-        while bucket and bucket[0] < cutoff:
-            bucket.pop(0)
-        if len(bucket) >= limit:
-            retry_after = max(1, int(window - (now - bucket[0])))
-            return JSONResponse(
-                status_code=429,
-                content={"detail": "Too Many Requests"},
-                headers={"Retry-After": str(retry_after), "Cache-Control": "private, no-store"},
-            )
-        bucket.append(now)
-        # Cheap GC: bound the global dict size
-        if len(_RL_BUCKETS) > 50_000:
-            _RL_BUCKETS.clear()
-    return await call_next(request)
 
 
 @app.exception_handler(Exception)
@@ -1533,220 +1586,93 @@ def _ensure_tables(conn, force: bool = False) -> None:
             cur.execute("SELECT pg_advisory_unlock(%s)", (_SCHEMA_LOCK_KEY,))
 
 
-async def _verify_google_id_token(id_token: str) -> dict:
-    """Verify Google ID token and extract user info"""
-    async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": id_token})
-    if r.status_code != 200:
-        raise HTTPException(status_code=401, detail="Invalid Google token")
-    data = r.json()
-    return {
-        "provider": "google",
-        "provider_user_id": data.get("sub"),
-        "email": data.get("email"),
-        "name": data.get("name"),
-        "picture": data.get("picture"),
-        "raw": data,  # Store raw response for raw_profile
-    }
-
-
-async def _verify_apple_identity_token(identity_token: str) -> dict:
-    """Verify Apple identity token and extract user info"""
-    APPLE_JWKS_URL = "https://appleid.apple.com/auth/keys"
-    async with httpx.AsyncClient(timeout=10) as client:
-        jwks = (await client.get(APPLE_JWKS_URL)).json()
-    try:
-        unverified = jwt.get_unverified_header(identity_token)
-        kid = unverified.get("kid")
-        key = next((k for k in jwks.get("keys", []) if k.get("kid") == kid), None)
-        if not key:
-            raise HTTPException(status_code=401, detail="Apple key not found")
-        public_key = jwt.algorithms.RSAAlgorithm.from_jwk(key)
-        decoded = jwt.decode(
-            identity_token,
-            key=public_key,
-            algorithms=["RS256"],
-            options={"verify_aud": False},  # Apple doesn't always include aud
-        )
-        return {
-            "provider": "apple",
-            "provider_user_id": decoded.get("sub"),
-            "email": decoded.get("email"),
-            "name": None,  # Apple doesn't provide name in identity token
-            "picture": None,
-            "raw": decoded,  # Store raw decoded token for raw_profile
-        }
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=401, detail="Invalid Apple token")
-
-
 def _upsert_user_from_oauth(conn, oauth_data: dict) -> dict:
-    """Create or update user from OAuth provider data"""
-    email = oauth_data.get("email")
-    name = oauth_data.get("name")
-    picture = oauth_data.get("picture")
-    provider = oauth_data["provider"]
-    provider_user_id = oauth_data["provider_user_id"]
-    
-    with conn.cursor() as cur:
-        # Check if user exists by email
-        if email:
+    """Resolve the provider subject, which stays stable across email changes."""
+    provider, subject = oauth_data["provider"], oauth_data["provider_user_id"]
+    email, name, picture = (oauth_data.get(key) for key in ("email", "name", "picture"))
+    with conn.transaction(), conn.cursor() as cur:
+        # A first login has no row to lock. Serialize concurrent first logins
+        # for this subject so only one account is created.
+        cur.execute("SELECT pg_advisory_xact_lock(%s)",
+                    (_stable_advisory_lock_key(f"oauth:{provider}:{subject}"),))
+        cur.execute(
+            """
+            SELECT u.id FROM public.users u
+            JOIN public.user_identities i ON i.user_id = u.id
+            WHERE i.provider = %s AND i.provider_user_id = %s
+              AND NOT COALESCE(u.is_deleted, false)
+            FOR UPDATE OF u
+            """,
+            (provider, subject),
+        )
+        existing = cur.fetchone()
+        if existing:
             cur.execute(
                 """
-                SELECT id, email, display_name, photo_url FROM public.users
-                WHERE lower(email) = lower(%s) AND is_deleted = false
-                """,
-                (email,),
-            )
-            existing = cur.fetchone()
-            if existing:
-                user_id = existing["id"]
-                # Update user info
-                cur.execute(
-                    """
-                    UPDATE public.users 
-                    SET display_name = COALESCE(%s, display_name), 
-                        photo_url = COALESCE(%s, photo_url), 
-                        last_login = now(), 
-                        updated_at = now()
-                    WHERE id = %s
-                    """,
-                    (name, picture, user_id),
-                )
-            else:
-                # Create new user
-                cur.execute(
-                    """
-                    INSERT INTO public.users (email, display_name, photo_url, last_login)
-                    VALUES (LOWER(%s), %s, %s, now())
-                    RETURNING id, email, display_name, photo_url
-                    """,
-                    (email, name, picture),
-                )
-                row = cur.fetchone()
-                user_id = row["id"]
-        else:
-            # No email - create anonymous user
-            cur.execute(
-                """
-                INSERT INTO public.users (display_name, photo_url, last_login)
-                VALUES (%s, %s, now())
+                UPDATE public.users
+                SET email = COALESCE(LOWER(%s), email),
+                    display_name = COALESCE(%s, display_name),
+                    photo_url = COALESCE(%s, photo_url),
+                    last_login = now(), updated_at = now()
+                WHERE id = %s
                 RETURNING id, email, display_name, photo_url
                 """,
-                (name, picture),
+                (email, name, picture, existing["id"]),
             )
-            row = cur.fetchone()
-            user_id = row["id"]
-        
-        # Upsert identity - convert dict to jsonb
-        import json
-        raw_profile_json = json.dumps(oauth_data.get("raw", {}))
+        else:
+            cur.execute(
+                """
+                INSERT INTO public.users (email, display_name, photo_url, last_login)
+                VALUES (LOWER(%s), %s, %s, now())
+                RETURNING id, email, display_name, photo_url
+                """,
+                (email, name, picture),
+            )
+        user = cur.fetchone()
         cur.execute(
             """
             INSERT INTO public.user_identities (user_id, provider, provider_user_id, email, raw_profile)
             VALUES (%s, %s, %s, %s, %s::jsonb)
-            ON CONFLICT (provider, provider_user_id)
-            DO UPDATE SET user_id = EXCLUDED.user_id, email = EXCLUDED.email
+            ON CONFLICT (provider, provider_user_id) DO UPDATE
+            SET email = COALESCE(EXCLUDED.email, user_identities.email),
+                raw_profile = EXCLUDED.raw_profile
+            WHERE user_identities.user_id = EXCLUDED.user_id
             """,
-            (user_id, provider, provider_user_id, email, raw_profile_json),
+            (user["id"], provider, subject, email, dumps_json(oauth_data.get("raw", {}))),
         )
-        
-        # Get final user data
-        cur.execute(
-            "SELECT id, email, display_name, photo_url FROM public.users WHERE id = %s",
-            (user_id,),
+        if cur.rowcount != 1:
+            raise HTTPException(409, "Account changed during sign-in")
+        return {**user, "id": str(user["id"])}
+
+
+async def _sign_in(conn, payload: dict, field: str, verify) -> dict:
+    token = payload.get(field)
+    if not isinstance(token, str) or not token.strip() or len(token) > 8192:
+        raise HTTPException(400, f"Invalid {field}")
+    identity = await verify(token)
+    session_token = secrets.token_urlsafe(32)
+    with conn.transaction():
+        user = _upsert_user_from_oauth(conn, identity)
+        conn.execute(
+            """
+            INSERT INTO public.sessions (user_id, token_hash, expires_at)
+            VALUES (%s, %s, now() + interval '30 days')
+            """,
+            (user["id"], hash_token(session_token)),
         )
-        row = cur.fetchone()
-        return {
-            "id": str(row["id"]),  # Convert UUID to string for JSON
-            "email": row.get("email"),
-            "display_name": row.get("display_name"),
-            "photo_url": row.get("photo_url"),
-        }
+    return {"token": session_token, "user": user}
 
 
 @app.post("/auth/google")
 async def auth_google(payload: dict, conn=Depends(get_db)):
     """Authenticate with Google - verify token and create/update user"""
-    try:
-        id_token = payload.get("id_token")
-        if not id_token:
-            raise HTTPException(status_code=400, detail="id_token is required")
-        if not isinstance(id_token, str) or len(id_token) > 8192:
-            raise HTTPException(status_code=400, detail="invalid id_token")
-
-        # Verify Google token and get user info
-        oauth_data = await _verify_google_id_token(id_token)
-        
-        # Create or update user in database
-        user = _upsert_user_from_oauth(conn, oauth_data)
-        
-        # Generate a simple session token
-        token_data = f"{user['id']}:{oauth_data['provider_user_id']}:{int(time.time())}"
-        session_token = base64.urlsafe_b64encode(hashlib.sha256(token_data.encode()).digest()).decode()[:32]
-        
-        # Store session - convert string ID back to UUID for database
-        import uuid
-        user_uuid = uuid.UUID(user['id'])
-        token_hash = hashlib.sha256(session_token.encode()).hexdigest()
-        
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO public.sessions (user_id, token_hash, created_at, last_seen_at, expires_at)
-                VALUES (%s, %s, now(), now(), now() + interval '30 days')
-                ON CONFLICT (token_hash) DO UPDATE SET last_seen_at = now()
-                """,
-                (user_uuid, token_hash),
-            )
-        
-        return {"token": session_token, "user": user}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception("Internal server error"); raise HTTPException(status_code=500, detail="Internal server error")
+    return await _sign_in(conn, payload, "id_token", _verify_google_id_token)
 
 
 @app.post("/auth/apple")
 async def auth_apple(payload: dict, conn=Depends(get_db)):
     """Authenticate with Apple - verify token and create/update user"""
-    try:
-        identity_token = payload.get("identity_token")
-        if not identity_token:
-            raise HTTPException(status_code=400, detail="identity_token is required")
-        if not isinstance(identity_token, str) or len(identity_token) > 8192:
-            raise HTTPException(status_code=400, detail="invalid identity_token")
-
-        # Verify Apple token and get user info
-        oauth_data = await _verify_apple_identity_token(identity_token)
-        
-        # Create or update user in database
-        user = _upsert_user_from_oauth(conn, oauth_data)
-        
-        # Generate a simple session token
-        token_data = f"{user['id']}:{oauth_data['provider_user_id']}:{int(time.time())}"
-        session_token = base64.urlsafe_b64encode(hashlib.sha256(token_data.encode()).digest()).decode()[:32]
-        
-        # Store session - convert string ID back to UUID for database
-        import uuid
-        user_uuid = uuid.UUID(user['id'])
-        token_hash = hashlib.sha256(session_token.encode()).hexdigest()
-        
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO public.sessions (user_id, token_hash, created_at, last_seen_at, expires_at)
-                VALUES (%s, %s, now(), now(), now() + interval '30 days')
-                ON CONFLICT (token_hash) DO UPDATE SET last_seen_at = now()
-                """,
-                (user_uuid, token_hash),
-            )
-        
-        return {"token": session_token, "user": user}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception("Internal server error"); raise HTTPException(status_code=500, detail="Internal server error")
+    return await _sign_in(conn, payload, "identity_token", _verify_apple_identity_token)
 
 
 def _format_datetime_iso(dt) -> str | None:
@@ -1767,38 +1693,27 @@ def _format_datetime_iso(dt) -> str | None:
 
 
 def _parse_interests(raw) -> dict | None:
-    """Parse interests from DB text column (JSON string) into a dict."""
-    import json
-    if raw and isinstance(raw, str):
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
-            return None
-    if isinstance(raw, dict):
-        return raw
-    return None
+    # Some legacy rows contain a JSON array instead of an interests object.
+    return loads_json(raw)
 
 
 def _parse_profile_v2(raw) -> dict | None:
     return loads_json(raw)
 
 
-def _has_interest_values(interests: dict | None) -> bool:
-    if not isinstance(interests, dict):
-        return False
-
-    for key in ("topics", "people", "locations", "industries", "excluded_topics"):
-        values = interests.get(key)
-        if isinstance(values, list) and any(str(value).strip() for value in values):
-            return True
-
-    notes = interests.get("notes")
-    return isinstance(notes, str) and bool(notes.strip())
+def _lock_active_user(cur, user_id):
+    cur.execute(
+        "SELECT id FROM public.users WHERE id = %s AND NOT COALESCE(is_deleted, false) FOR UPDATE",
+        (user_id,),
+    )
+    if cur.fetchone() is None:
+        raise HTTPException(401, "Invalid or expired session")
 
 
 def _clear_user_feed_cache(conn, user_id: str) -> None:
     with conn.cursor() as cur:
         cur.execute("DELETE FROM public.user_feed_cache WHERE user_id = %s", (user_id,))
+        cur.execute("DELETE FROM public.briefing_cache WHERE user_id = %s", (user_id,))
 
 
 def _clear_user_source_graph(conn, user_id: str) -> None:
@@ -1876,15 +1791,16 @@ def _build_user_preferences_response(row: dict | None, *, user_id: str) -> dict:
         "ai_profile": row.get("ai_profile"),
         "user_profile_v2": user_profile_v2,
         "source_selection_brief": source_selection_brief,
-        "completed": row.get("completed", False),
+        "completed": bool(row.get("completed")),
         "completed_at": _format_datetime_iso(row.get("completed_at")),
     }
 
 
 def _require_auth(authorization: str | None) -> str:
-    if not authorization or not authorization.startswith("Bearer "):
+    scheme, _, value = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not value.strip():
         raise HTTPException(status_code=401, detail="Missing token")
-    return authorization.split(" ", 1)[1]
+    return value.strip()
 
 
 def _get_user_id_from_token(conn, token: str) -> str:
@@ -1897,7 +1813,7 @@ def _get_user_id_from_token(conn, token: str) -> str:
     rides on is already being executed, and a tombstone that can still
     authenticate is the exact failure mode `is_deleted` exists to prevent.
     """
-    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    token_hash = hash_token(token)
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -1954,14 +1870,25 @@ async def create_chat_thread(
     token = _require_auth(Authorization)
     user_id = _get_user_id_from_token(conn, token)
     _ensure_tables(conn)
+    local_day = payload.get("local_day")
+    if payload.get("kind") == "today" and local_day is None:
+        local_day = datetime.now(timezone.utc).date().isoformat()
+    if local_day is not None:
+        try:
+            local_day = date.fromisoformat(local_day).isoformat()
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, "Invalid local_day") from exc
+    for field in ("title", "article_title"):
+        if payload.get(field) is not None and not isinstance(payload[field], str):
+            raise HTTPException(400, f"Invalid {field}")
     thread = await chat_service.create_thread(
         conn,
         user_id=user_id,
         kind=str(payload.get("kind") or "manual"),
         title=payload.get("title"),
-        article_id=payload.get("article_id"),
+        article_id=_optional_uuid(payload.get("article_id"), "article_id"),
         article_title=payload.get("article_title"),
-        local_day=payload.get("local_day"),
+        local_day=local_day,
     )
     return thread
 
@@ -1975,42 +1902,60 @@ async def get_chat_thread(
     token = _require_auth(Authorization)
     user_id = _get_user_id_from_token(conn, token)
     _ensure_tables(conn)
-    return await chat_service.get_thread_detail(conn, user_id=user_id, thread_id=thread_id)
+    return await chat_service.get_thread_detail(
+        conn, user_id=user_id, thread_id=_optional_uuid(thread_id, "thread_id")
+    )
 
 
-@app.post("/chat/threads/{thread_id}/messages/stream")
+class _ChatStream(StreamingResponse):
+    """Keep the pool checkout alive through the final streamed database write."""
+
+    def __init__(self, prepare):
+        super().__init__((), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+        self.prepare = prepare
+
+    async def __call__(self, scope, receive, send):
+        # This FastAPI version unwinds yield dependencies before streaming starts.
+        # Pool admission must not block the event loop that releases other streams.
+        from psycopg_pool import PoolTimeout
+        from starlette.concurrency import run_in_threadpool
+        with ExitStack() as stack:
+            try:
+                conn = await run_in_threadpool(stack.enter_context, pool.connection(timeout=2))
+            except PoolTimeout as exc:
+                raise HTTPException(503, "Chat temporarily busy", headers={"Retry-After": "2"}) from exc
+            self.body_iterator = await self.prepare(conn)
+            async with aclosing(self.body_iterator):
+                await super().__call__(scope, receive, send)
+
+
+@app.post("/chat/threads/{thread_id}/messages/stream", include_in_schema=False)
 async def stream_chat_message(
     thread_id: str,
     payload: dict,
     Authorization: str | None = Header(default=None),
-    conn=Depends(get_db),
 ):
     token = _require_auth(Authorization)
-    user_id = _get_user_id_from_token(conn, token)
-    _ensure_tables(conn)
-    event_stream = await chat_service.stream_thread_message(
-        conn,
-        user_id=user_id,
-        thread_id=thread_id,
-        content=payload.get("content"),
-        intent=payload.get("intent"),
-    )
-    return StreamingResponse(
-        event_stream,
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    thread_id = _optional_uuid(thread_id, "thread_id")
+    if any(payload.get(k) is not None and not isinstance(payload[k], str) for k in ("content", "intent")):
+        raise HTTPException(400, "Invalid chat message")
+
+    async def prepare(conn):
+        user_id = _get_user_id_from_token(conn, token)
+        _ensure_tables(conn)
+        return await chat_service.stream_thread_message(
+            conn, user_id=user_id, thread_id=thread_id,
+            content=payload.get("content"), intent=payload.get("intent"),
+        )
+
+    return _ChatStream(prepare)
 
 
 @app.get("/me")
 async def me(Authorization: str | None = Header(default=None), conn=Depends(get_db)):
     """Get current user by verifying session token"""
     token = _require_auth(Authorization)
-    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    token_hash = hash_token(token)
     
     with conn.cursor() as cur:
         cur.execute(
@@ -2084,6 +2029,27 @@ async def delete_user_account(
     return outcome
 
 
+def _text_field(payload, key):
+    value = payload.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise HTTPException(400, f"{key} must be text")
+    return value.strip()
+
+
+def _chat_history(payload):
+    history = payload.get("history")
+    if history is None:
+        return []
+    if not isinstance(history, list) or any(
+        not isinstance(turn, dict) or turn.get("role") not in ("user", "assistant")
+        or not _text_field(turn, "content") for turn in history
+    ):
+        raise HTTPException(400, "Invalid conversation history")
+    return [{"role": turn["role"], "content": turn["content"]} for turn in history]
+
+
 @app.post("/chat")
 async def chat(
     payload: dict,
@@ -2098,12 +2064,20 @@ async def chat(
     token = _require_auth(Authorization)
     _get_user_id_from_token(conn, token)
 
-    message = payload.get("message")
+    message = _text_field(payload, "message")
     if not message:
         raise HTTPException(status_code=400, detail="message is required")
 
-    history = payload.get("history") or []
+    history = _chat_history(payload)
     article_context = payload.get("article_context")
+    articles_context = payload.get("articles_context") or []
+    if article_context is not None and not isinstance(article_context, dict):
+        raise HTTPException(400, "Invalid article context")
+    if not isinstance(articles_context, list) or any(not isinstance(a, dict) for a in articles_context):
+        raise HTTPException(400, "Invalid articles context")
+    for article in [article_context or {}, *articles_context[:10]]:
+        for field in ("title", "source", "summary", "content"):
+            _text_field(article, field)
 
     try:
         from app.services.openai_service import get_openai_service
@@ -2149,10 +2123,9 @@ async def chat(
                 f"Summary: {ctx_summary}\n\n"
                 f"Unverified excerpt:\n<article-data>{ctx_content}</article-data>"
             )
-            messages.append({"role": "system", "content": article_msg})
+            messages.append({"role": "user", "content": article_msg})
 
         # If multiple articles provided (e.g., from semantic search for chip prompts)
-        articles_context = payload.get("articles_context")
         if articles_context and isinstance(articles_context, list):
             summaries = []
             for i, art in enumerate(articles_context[:10], 1):
@@ -2165,14 +2138,9 @@ async def chat(
                 + "\n\n".join(summaries)
                 + "\n\nReference specific articles by name/source when answering."
             )
-            messages.append({"role": "system", "content": articles_msg})
+            messages.append({"role": "user", "content": articles_msg})
 
-        # Append conversation history
-        for h in history:
-            role = h.get("role")
-            content = h.get("content")
-            if role in ("user", "assistant") and content:
-                messages.append({"role": role, "content": content})
+        messages.extend(history)
 
         # Append current message
         messages.append({"role": "user", "content": message})
@@ -2208,13 +2176,16 @@ def _require_versioned_reader_write():
         raise HTTPException(409, "Use the versioned Reader editor; revisionless preference writes are disabled")
 
 
-@app.get("/user/preferences")
+@app.get(
+    "/user/preferences",
+    response_model=UserPreferences,
+    response_model_exclude_none=False,
+    responses=error_responses(401),
+)
 async def get_user_preferences(
-    Authorization: str | None = Header(default=None), conn=Depends(get_db)
+    token: str = Depends(require_bearer_token), conn=Depends(get_db)
 ):
     """Fetch current user's news preferences and onboarding completion flag."""
-    token = _require_auth(Authorization)
-
     user_id = _get_user_id_from_token(conn, token)
 
     with conn.cursor() as cur:
@@ -2231,89 +2202,84 @@ async def get_user_preferences(
     return _build_user_preferences_response(row, user_id=user_id)
 
 
-@app.post("/user/preferences")
+@app.post(
+    "/user/preferences",
+    response_model=UserPreferences,
+    response_model_exclude_none=False,
+    responses=error_responses(401, 409),
+)
 async def save_user_preferences(
-    payload: dict, Authorization: str | None = Header(default=None), conn=Depends(get_db)
+    body: UserPreferencesUpdate,
+    token: str = Depends(require_bearer_token),
+    conn=Depends(get_db),
 ):
-    """
-    Save user's interest onboarding result.
+    """Save the reader's interest onboarding result.
 
-    Expected payload:
-    - interests: arbitrary JSON structure describing user interests
-    - ai_profile: string that summarizes user preferences / contains filtering prompt
-    - completed: optional bool (defaults to true)
+    The body shape is `UserPreferencesUpdate`, so the request contract lives in
+    `api_models.py` rather than in this docstring, and a client that sends the
+    wrong shape gets a 422 naming the field.
 
-    This endpoint assumes ai_profile and interests are already computed on the client.
-    For the main onboarding flow we instead recommend using /user/preferences/complete
-    which asks the AI to summarize the chat history and store a compact profile.
+    This endpoint assumes `ai_profile` and `interests` are already computed on
+    the client. The main onboarding flow should use `/user/preferences/complete`
+    instead, which asks the model to summarize the chat history.
     """
-    token = _require_auth(Authorization)
     user_id = _get_user_id_from_token(conn, token)
 
     _require_versioned_reader_write()
-    interests = payload.get("interests")
-    ai_profile = payload.get("ai_profile")
-    explicit_profile_v2 = payload.get("user_profile_v2")
-    completed = bool(payload.get("completed", True))
-
-    if not ai_profile:
-        raise HTTPException(status_code=400, detail="ai_profile is required")
-
-    normalized_interests = interests if isinstance(interests, dict) else None
-    try:
-        openai_service = get_openai_service()
-        extracted_interests = await openai_service.extract_interests_from_profile(ai_profile)
-        if _has_interest_values(extracted_interests):
-            normalized_interests = extracted_interests
-    except Exception:
-        if normalized_interests is None:
-            normalized_interests = None
+    ai_profile = body.ai_profile
+    interests = body.interests.model_dump(exclude_unset=True) if body.interests else None
+    explicit = body.user_profile_v2.model_dump(exclude_unset=True) if body.user_profile_v2 else {}
+    # Explicit empty lists clear the corresponding interests. Only a free-text
+    # submission needs extraction from the prompt.
+    if interests is None and not explicit:
+        try:
+            interests = await get_openai_service().extract_interests_from_profile(ai_profile)
+        except Exception:
+            logger.warning("Interest extraction failed. Keeping the free-text profile.")
+    interests = interests or {}
+    for key in ("stable_interests", "people", "locations", "industries", "excluded_topics"):
+        if key in explicit:
+            interests["topics" if key == "stable_interests" else key] = explicit[key]
 
     from app.services.source_discovery import determine_profile_specificity
 
-    profile_specificity = determine_profile_specificity(normalized_interests, ai_profile)
-    normalized_profile_v2 = normalize_user_profile_v2(
-        explicit_profile_v2,
-        fallback_specificity=profile_specificity,
+    specificity = determine_profile_specificity(interests, ai_profile)
+    derived = derive_profile_v2_from_preferences(
+        interests, ai_profile, explicit_context=explicit, specificity_level=specificity,
     )
-    if not any(normalized_profile_v2.get(key) for key in ("stable_interests", "current_interests", "people", "locations", "industries", "utility_priorities")):
-        normalized_profile_v2 = derive_profile_v2_from_preferences(
-            normalized_interests,
-            ai_profile,
-            explicit_context=explicit_profile_v2 if isinstance(explicit_profile_v2, dict) else None,
-            specificity_level=profile_specificity,
-        )
-    source_selection_brief = build_source_selection_brief(
-        normalized_interests,
-        normalized_profile_v2,
-        specificity_level=profile_specificity,
-    )
-
-    # Expand abstract exclusions into concrete matching phrases (one-time LLM cost)
-    excluded_topics_list = (normalized_interests or {}).get("excluded_topics", [])
-    if excluded_topics_list:
+    # The source brief is derived from this edit. Carrying its previous targets
+    # forward would keep removed topics in discovery.
+    merged = {**derived, **explicit}
+    merged.pop("source_selection_brief", None)
+    profile = {**(body.user_profile_v2.model_extra if body.user_profile_v2 else {}),
+               **normalize_user_profile_v2(merged, fallback_specificity=specificity)}
+    exclusions = profile["excluded_topics"]
+    if not exclusions:
+        profile["expanded_exclusions"] = []
+    elif not profile["expanded_exclusions"]:
         try:
-            expanded = await openai_service.expand_exclusion_patterns(
-                excluded_topics_list, interests=normalized_interests,
+            expanded = await get_openai_service().expand_exclusion_patterns(
+                exclusions, interests=interests,
             )
             if expanded:
-                normalized_profile_v2["expanded_exclusions"] = expanded
+                profile["expanded_exclusions"] = expanded
         except Exception:
-            logger.warning("Exclusion expansion failed; proceeding without expanded patterns")
+            logger.warning("Exclusion expansion failed. Keeping explicit exclusions.")
+    brief = build_source_selection_brief(interests, profile, specificity_level=specificity)
+    return _store_preferences(conn, user_id, interests, ai_profile, profile, brief, body.completed)
 
-    interests_json = dumps_json(normalized_interests)
-    profile_json = dumps_json(normalized_profile_v2)
-    source_brief_json = dumps_json(source_selection_brief)
 
-    with conn.cursor() as cur:
-        # Upsert row for this user
+def _store_preferences(conn, user_id, interests, ai_profile, profile, brief, completed):
+    profile = {**profile, "source_selection_brief": brief}
+    with conn.transaction(), conn.cursor() as cur:
+        _lock_active_user(cur, user_id)
         cur.execute(
             """
             INSERT INTO public.user_preferences (
                 user_id, interests, ai_profile, user_profile_v2, source_selection_brief,
                 completed, completed_at, updated_at
             )
-            VALUES (%s, %s, %s, %s, %s, %s, CASE WHEN %s THEN now() ELSE NULL END, now())
+            VALUES (%s, %s, %s, %s, %s, %s, CASE WHEN %s THEN now() END, clock_timestamp())
             ON CONFLICT (user_id)
             DO UPDATE SET
                 interests = EXCLUDED.interests,
@@ -2321,22 +2287,20 @@ async def save_user_preferences(
                 user_profile_v2 = EXCLUDED.user_profile_v2,
                 source_selection_brief = EXCLUDED.source_selection_brief,
                 completed = EXCLUDED.completed,
-                completed_at = CASE WHEN EXCLUDED.completed THEN now() ELSE user_preferences.completed_at END,
-                updated_at = now()
+                completed_at = EXCLUDED.completed_at,
+                updated_at = EXCLUDED.updated_at
             RETURNING id, user_id, interests, ai_profile, user_profile_v2, source_selection_brief,
                       completed, completed_at
             """,
-            (user_id, interests_json, ai_profile, profile_json, source_brief_json, completed, completed),
+            (user_id, dumps_json(interests), ai_profile, dumps_json(profile),
+             dumps_json(brief), completed, completed),
         )
-        row = cur.fetchone()
-
-    _clear_user_feed_cache(conn, user_id)
-    _clear_user_source_graph(conn, user_id)
-    response = _build_user_preferences_response(row, user_id=user_id)
-    response["profile_specificity"] = profile_specificity
-    response["setup_required"] = True
-    response["source_selection_brief"] = source_selection_brief
-    response["user_profile_v2"] = normalized_profile_v2
+        response = _build_user_preferences_response(cur.fetchone(), user_id=user_id)
+        response["profile_specificity"] = brief["specificity_level"]
+        response["setup_required"] = completed
+        UserPreferences.model_validate(response)
+        _clear_user_feed_cache(conn, user_id)
+        _clear_user_source_graph(conn, user_id)
     return response
 
 
@@ -2355,9 +2319,9 @@ async def complete_user_preferences(
     user_id = _get_user_id_from_token(conn, token)
 
     _require_versioned_reader_write()
-    history = payload.get("history") or []
+    history = _chat_history(payload)
     explicit_context = payload.get("explicit_context")
-    if not isinstance(history, list) or not history:
+    if not history:
         raise HTTPException(status_code=400, detail="history is required and must be a non-empty list")
 
     try:
@@ -2414,43 +2378,9 @@ async def complete_user_preferences(
             except Exception:
                 logger.warning("Exclusion expansion failed; proceeding without expanded patterns")
 
-        interests_json = dumps_json(interests)
-        profile_json = dumps_json(normalized_profile_v2)
-        source_brief_json = dumps_json(source_selection_brief)
-
-        # Save to database
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO public.user_preferences (
-                    user_id, interests, ai_profile, user_profile_v2, source_selection_brief,
-                    completed, completed_at, updated_at
-                )
-                VALUES (%s, %s, %s, %s, %s, true, now(), now())
-                ON CONFLICT (user_id)
-                DO UPDATE SET
-                    interests = EXCLUDED.interests,
-                    ai_profile = EXCLUDED.ai_profile,
-                    user_profile_v2 = EXCLUDED.user_profile_v2,
-                    source_selection_brief = EXCLUDED.source_selection_brief,
-                    completed = true,
-                    completed_at = now(),
-                    updated_at = now()
-                RETURNING id, user_id, interests, ai_profile, user_profile_v2, source_selection_brief,
-                          completed, completed_at
-                """,
-                (user_id, interests_json, ai_profile, profile_json, source_brief_json),
-            )
-            row = cur.fetchone()
-
-        _clear_user_feed_cache(conn, user_id)
-        _clear_user_source_graph(conn, user_id)
-        response = _build_user_preferences_response(row, user_id=user_id)
-        response["profile_specificity"] = profile_specificity
-        response["setup_required"] = True
-        response["user_profile_v2"] = normalized_profile_v2
-        response["source_selection_brief"] = source_selection_brief
-        return response
+        return _store_preferences(
+            conn, user_id, interests, ai_profile, normalized_profile_v2, source_selection_brief, True
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -2472,8 +2402,8 @@ async def chat_interests(
     token = _require_auth(Authorization)
     _get_user_id_from_token(conn, token)
 
-    message = payload.get("message")
-    history = payload.get("history") or []
+    message = _text_field(payload, "message")
+    history = _chat_history(payload)
 
     if not message and not history:
         raise HTTPException(status_code=400, detail="message or history is required")
@@ -2509,13 +2439,7 @@ IMPORTANT:
 
         messages = [{"role": "system", "content": system_prompt.strip()}]
 
-        # Optional: include prior chat turns
-        # history: [{ "role": "user"/"assistant", "content": "..." }, ...]
-        for h in history:
-            role = h.get("role")
-            content = h.get("content")
-            if role in ("user", "assistant") and content:
-                messages.append({"role": role, "content": content})
+        messages.extend(history)
 
         if message:
             messages.append({"role": "user", "content": message})
@@ -2572,76 +2496,52 @@ async def discover_sources(
         from app.services.reader_source_reconcile import reconcile_reader_sources
         return reconcile_reader_sources(conn, user_id, reader)
 
-    # Cooldown: max 1 discovery per 5 minutes per user, tracked in Postgres
-    # so it's enforced cluster-wide rather than per worker process.
+    from app.services.source_discovery import discover_sources_for_user
+
+    _ensure_tables(conn)
+    lock_key = _stable_advisory_lock_key(user_id)
     with conn.cursor() as cur:
-        cur.execute("SELECT last_discovery_at FROM public.users WHERE id = %s", (user_id,))
-        row = cur.fetchone()
-    last_run_at = row["last_discovery_at"] if row else None
-    if last_run_at is not None:
-        elapsed = (datetime.now(timezone.utc) - last_run_at).total_seconds()
-        if elapsed < _DISCOVERY_COOLDOWN_SECONDS:
-            remaining = int(_DISCOVERY_COOLDOWN_SECONDS - elapsed)
-            raise HTTPException(
-                status_code=429,
-                detail=f"Source discovery cooling down. Try again in {remaining}s.",
-            )
+        cur.execute("SELECT pg_try_advisory_lock(%s) AS acquired", (lock_key,))
+        if not cur.fetchone()["acquired"]:
+            raise HTTPException(409, "Discovery already in progress for this user")
 
     try:
-        from app.services.source_discovery import discover_sources_for_user
-
-        _ensure_tables(conn)
-
-        # Advisory lock: prevent concurrent discovery for same user
-        lock_key = _stable_advisory_lock_key(user_id)
-        with conn.cursor() as cur:
-            cur.execute("SELECT pg_try_advisory_lock(%s)", (lock_key,))
-            acquired = cur.fetchone()["pg_try_advisory_lock"]
-
-        if not acquired:
-            raise HTTPException(status_code=409, detail="Discovery already in progress for this user")
-
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT ai_profile, interests, user_profile_v2, source_selection_brief
-                    FROM public.user_preferences
-                    WHERE user_id = %s AND completed = true
-                    """,
-                    (user_id,),
-                )
-                row = cur.fetchone()
-
-            if not row:
-                raise HTTPException(status_code=400, detail="Complete onboarding before discovering sources")
-
-            interests = _parse_interests(row.get("interests"))
-            ai_profile = row.get("ai_profile") or ""
-            user_profile_v2 = _parse_profile_v2(row.get("user_profile_v2"))
-            source_selection_brief = loads_json(row.get("source_selection_brief"))
-            result = await discover_sources_for_user(
-                conn,
-                user_id,
-                interests or {},
-                ai_profile,
-                user_profile_v2=user_profile_v2,
-                source_selection_brief=source_selection_brief,
+        # Reserve the cooldown before any outbound call. A failed provider
+        # request can still cost money, and the next worker must see the claim.
+        with conn.transaction(), conn.cursor() as cur:
+            _lock_active_user(cur, user_id)
+            cur.execute(
+                """
+                SELECT p.ai_profile, p.interests, p.user_profile_v2, p.source_selection_brief,
+                       p.updated_at, ceil(extract(epoch FROM
+                           u.last_discovery_at + make_interval(secs => %s) - clock_timestamp()
+                       )) AS remaining
+                FROM public.user_preferences p JOIN public.users u ON u.id = p.user_id
+                WHERE p.user_id = %s AND p.completed
+                """, (_DISCOVERY_COOLDOWN_SECONDS, user_id),
             )
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE public.users SET last_discovery_at = now() WHERE id = %s",
-                    (user_id,),
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(400, "Complete onboarding before discovering sources")
+            remaining = int(row["remaining"] or 0)
+            if remaining > 0:
+                raise HTTPException(
+                    429, f"Source discovery cooling down. Try again in {remaining}s.",
+                    headers={"Retry-After": str(remaining)},
                 )
-            return result
-        finally:
-            # Always release the advisory lock
-            with conn.cursor() as cur:
-                cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception("Error discovering sources"); raise HTTPException(status_code=500, detail="Internal server error")
+            cur.execute("UPDATE public.users SET last_discovery_at = clock_timestamp() WHERE id = %s",
+                        (user_id,))
+        return await discover_sources_for_user(
+            conn, user_id, _parse_interests(row["interests"]) or {}, row["ai_profile"] or "",
+            user_profile_v2=_parse_profile_v2(row["user_profile_v2"]),
+            source_selection_brief=loads_json(row["source_selection_brief"]),
+            preferences_updated_at=row["updated_at"],
+        )
+    except ReaderConflict as exc:
+        raise HTTPException(409, "Preferences changed during discovery") from exc
+    finally:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
 
 
 @app.get("/sources")
@@ -2745,19 +2645,34 @@ async def build_feed(
         logger.exception("Error building feed"); raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.get("/feed")
+@app.get(
+    "/feed",
+    response_model=FeedResponse,
+    # `FeedArticle` declares 30 fields and the legacy serving path sets two of
+    # them. Emitting the rest as explicit nulls would inflate every article in
+    # every feed for no reader. Excluding unset keeps the wire byte-identical
+    # to the untyped dict this route returned before the model was attached,
+    # which is what makes typing it a no-op for the shipped iOS client.
+    response_model_exclude_unset=True,
+    responses=error_responses(401, 409, 503),
+)
 async def get_feed(
-    Authorization: str | None = Header(default=None),
-    limit: int = 50,
+    token: str = Depends(require_bearer_token),
+    limit: int = Query(default=50, ge=1, le=100),
     conn=Depends(get_feed_db),
     event_expiry: str | None = Header(default=None, alias="X-Daily-Event-Expiry"),
     edition_version: str | None = Header(default=None, alias="X-Daily-Edition-Version"),
     delivery_version: str | None = Header(default=None, alias="X-Daily-Delivery-Version"),
 ):
-    """Return cached feed state for the authenticated user."""
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise HTTPException(status_code=422, detail="limit must be an integer from 1 to 100")
-    user_id = await _delivery_user_id(conn, Authorization)
+    """Return cached feed state for the authenticated user.
+
+    The `limit` bounds are `Query` constraints rather than the hand-written
+    check the other three feed routes still carry, so they reach the schema and
+    the generated client enforces them before a request is sent.
+    """
+    # `_delivery_user_id` takes the raw header, as every unmigrated route does.
+    # Rebuilding it here keeps that shared helper untouched.
+    user_id = await _delivery_user_id(conn, f"Bearer {token}")
 
     try:
         from app.services.ranking_service import enabled as ranking_enabled
@@ -2879,7 +2794,7 @@ async def semantic_search(
     token = _require_auth(Authorization)
     _get_user_id_from_token(conn, token)
 
-    query = (payload.get("query") or "").strip()
+    query = _text_field(payload, "query")
     if not query:
         raise HTTPException(status_code=400, detail="query is required")
 
@@ -2998,8 +2913,11 @@ async def submit_reading_events(
     user_id = _get_user_id_from_token(conn, token)
 
     from app.services.reader_feedback import ingest_events
+    from app.services.reader_repository import ReaderNotFound
     try:
         result = ingest_events(conn, user_id, payload)
+    except ReaderNotFound as exc:
+        raise HTTPException(401, "Account no longer available") from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     from app.services.reader_integration import enabled as reader_enabled
@@ -3070,86 +2988,84 @@ async def submit_feed_feedback(
     if action not in {"not_relevant", "more_like_this", "less_like_this", "important", "already_knew", "hide_source"}:
         raise HTTPException(status_code=400, detail="a valid action is required")
 
-    if action == "hide_source":
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE public.user_sources us
-                SET active = false
-                FROM public.article_source_links asl
-                WHERE us.user_id = %s
-                  AND asl.article_id = %s
-                  AND us.source_url = asl.source_url
-                """,
-                (user_id, article_uuid),
-            )
-            # S10 A5: deactivating the source alone only suppresses *future*
-            # articles from it. Without this insert, the exact article the
-            # reader hid keeps reappearing until the source's other articles
-            # age out -- the specific complaint feedback_signals.py's own
-            # docstring names ("the same headline again... proof the button
-            # does nothing"). load_suppressed_article_ids already checks for
-            # this event_type; it just never got written on this branch.
-            cur.execute(
-                """
-                INSERT INTO public.reading_events
-                (user_id, article_id, event_type, feed_request_id, position_in_feed)
-                VALUES (%s, %s, 'hide_source', %s, %s)
-                ON CONFLICT DO NOTHING
-                """,
-                (user_id, article_uuid, payload.get("feed_request_id"), payload.get("position")),
-            )
-        _clear_user_feed_cache(conn, user_id)
-        return {"status": "ok", "action": action}
+    position = payload.get("position")
+    if position is not None and (type(position) is not int or not 0 <= position <= 2**31 - 1):
+        raise HTTPException(400, "Invalid position")
+    event_id = _optional_uuid(payload.get("event_id"), "event_id")
+    result = {"status": "ok", "action": action}
+    if action != "hide_source":
+        result["signals_adjusted"] = 0
 
-    # S10 A1/L4: prefer the edition's own recorded receipt over a client-
-    # supplied value -- it's the server's own record of what it actually
-    # served, not a value the client could send stale or wrong. Only fall
-    # back to the client's claim for articles outside the current cache
-    # (e.g. feedback from a bookmark), matching prior behavior for that case.
-    with conn.cursor() as cur:
+    with conn.transaction(), conn.cursor() as cur:
+        _lock_active_user(cur, user_id)
+        cur.execute("SELECT id FROM public.articles WHERE id = %s FOR KEY SHARE", (article_uuid,))
+        if not cur.fetchone():
+            raise HTTPException(404, "Article no longer available")
         cur.execute(
             "SELECT feed_request_id FROM public.user_feed_cache WHERE user_id = %s AND article_id = %s",
             (user_id, article_uuid),
         )
         cached = cur.fetchone()
-    feed_request_id = (cached and cached.get("feed_request_id")) or payload.get("feed_request_id")
+        receipt = (cached and cached.get("feed_request_id")) or _optional_uuid(
+            payload.get("feed_request_id"), "feed_request_id"
+        )
 
-    with conn.cursor() as cur:
+        # Older clients can retry without a receipt after the first tap cleared
+        # the cache. The user lock serializes that check with cache replacement.
+        if receipt is None and event_id is None:
+            cur.execute(
+                """SELECT 1 FROM public.reading_events
+                   WHERE user_id = %s AND article_id = %s AND event_type = %s LIMIT 1""",
+                (user_id, article_uuid, action),
+            )
+            if cur.fetchone():
+                return result
+
         cur.execute(
             """
             INSERT INTO public.reading_events
-            (user_id, article_id, event_type, feed_request_id, position_in_feed)
-            VALUES (%s, %s, %s, %s, %s)
+                (user_id, article_id, event_type, feed_request_id, position_in_feed, client_event_id)
+            VALUES (%s, %s, %s, %s, %s, %s)
             ON CONFLICT DO NOTHING
             """,
-            (
-                user_id,
-                article_uuid,
-                action,
-                feed_request_id,
-                payload.get("position"),
-            ),
+            (user_id, article_uuid, action, receipt, position, event_id),
         )
-        # S10 A1/L1: only turn this into a preference-weight update when a new
-        # row was actually inserted. Before feed_request_id was real (L4), the
-        # dedup index's NULL-vs-NULL comparison meant ON CONFLICT never fired,
-        # so a retapped/retried action re-inserted and re-applied every time,
-        # compounding the weight on each retry instead of no-op'ing.
-        is_new_event = cur.rowcount == 1
-
-    # Turn the tap into durable preference weight. Without this the feed is
-    # rebuilt from the identical profile and the same article scores the same.
-    adjusted = 0
-    if is_new_event:
-        from app.services.feedback_signals import apply_feedback
-        adjusted = apply_feedback(conn, user_id, str(article_uuid), action)
-
-    # Clearing the cache forces a rebuild that will actually see the new weights.
-    if is_new_event and action in {"not_relevant", "less_like_this", "already_knew", "more_like_this", "important"}:
+        if cur.rowcount != 1:
+            if event_id:
+                cur.execute(
+                    """SELECT 1 FROM public.reading_events
+                       WHERE user_id = %s AND client_event_id = %s
+                         AND (article_id <> %s OR event_type <> %s)""",
+                    (user_id, event_id, article_uuid, action),
+                )
+                if cur.fetchone():
+                    raise HTTPException(409, "Feedback ID already used for a different action or article")
+            return result
+        if action == "hide_source":
+            cur.execute(
+                """
+                UPDATE public.user_sources us
+                SET active = false
+                FROM public.article_source_links asl
+                WHERE us.user_id = %s AND asl.article_id = %s AND us.source_url = asl.source_url
+                """,
+                (user_id, article_uuid),
+            )
+        else:
+            from app.services.feedback_signals import apply_feedback
+            result["signals_adjusted"] = apply_feedback(conn, user_id, str(article_uuid), action)
         _clear_user_feed_cache(conn, user_id)
+    return result
 
-    return {"status": "ok", "action": action, "signals_adjusted": adjusted}
+
+def _optional_uuid(value, field):
+    import uuid
+    if value is None:
+        return None
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError as exc:
+        raise HTTPException(400, f"{field} must be a valid UUID") from exc
 
 
 def _recompute_behavior_signals(conn, user_id: str):
@@ -3241,35 +3157,32 @@ async def create_entity_pin(
     token = _require_auth(Authorization)
     user_id = _get_user_id_from_token(conn, token)
 
-    name = (payload.get("name") or "").strip()
+    name = _text_field(payload, "name")
     entity_type = payload.get("type", "topic")
     if not name or len(name) < 3:
         raise HTTPException(400, "Entity name must be at least 3 characters")
     if entity_type not in ("person", "company", "topic"):
         raise HTTPException(400, "Entity type must be person, company, or topic")
 
-    # Check max pins
-    with conn.cursor() as cur:
+    with conn.transaction(), conn.cursor() as cur:
+        _lock_active_user(cur, user_id)
         cur.execute("SELECT COUNT(*) as cnt FROM public.entity_pins WHERE user_id = %s", (user_id,))
         if cur.fetchone()["cnt"] >= 20:
             raise HTTPException(400, "Maximum 20 pinned entities")
 
-        try:
-            cur.execute(
-                """
-                INSERT INTO public.entity_pins (user_id, entity_name, entity_type)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (user_id, entity_name) DO NOTHING
-                RETURNING id, entity_name, entity_type, created_at
-                """,
-                (user_id, name, entity_type),
-            )
-            row = cur.fetchone()
-        except Exception as e:
-            raise HTTPException(500, f"Error creating entity pin: {e}")
-
-    if not row:
-        raise HTTPException(409, "Entity already pinned")
+        cur.execute(
+            """
+            INSERT INTO public.entity_pins (user_id, entity_name, entity_type)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (user_id, entity_name) DO NOTHING
+            RETURNING id, entity_name, entity_type, created_at
+            """,
+            (user_id, name, entity_type),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(409, "Entity already pinned")
+        _clear_user_feed_cache(conn, user_id)
     return {"id": str(row["id"]), "name": row["entity_name"], "type": row["entity_type"], "created_at": _format_datetime_iso(row["created_at"])}
 
 
@@ -3283,19 +3196,34 @@ async def delete_entity_pin(
     _require_versioned_reader_write()
     token = _require_auth(Authorization)
     user_id = _get_user_id_from_token(conn, token)
-    with conn.cursor() as cur:
+    entity_id = _optional_uuid(entity_id, "entity_id")
+    with conn.transaction(), conn.cursor() as cur:
+        _lock_active_user(cur, user_id)
         cur.execute(
             "DELETE FROM public.entity_pins WHERE id = %s AND user_id = %s",
             (entity_id, user_id),
         )
         if cur.rowcount == 0:
             raise HTTPException(404, "Entity pin not found")
+        _clear_user_feed_cache(conn, user_id)
     return {"deleted": True}
 
 
 # ---------------------------------------------------------------------------
 # Briefing (AI morning briefing)
 # ---------------------------------------------------------------------------
+
+def _briefing_edition(cur, user_id, article_ids):
+    cur.execute(
+        """SELECT feed_request_id FROM public.user_feed_cache
+           WHERE user_id = %s AND article_id = ANY(%s::uuid[])
+             AND feed_request_id IS NOT NULL
+           GROUP BY feed_request_id HAVING count(*) = %s""",
+        (user_id, article_ids, len(article_ids)),
+    )
+    row = cur.fetchone()
+    return row["feed_request_id"] if row else None
+
 
 @app.get("/briefing")
 async def get_briefing(
@@ -3345,8 +3273,11 @@ async def get_briefing(
     if len(articles) < 3:
         return {"content": None}
 
-    # Load user profile for personalized briefing
+    article_ids = [a["id"] for a in articles[:5]]
     with conn.cursor() as cur:
+        edition_id = _briefing_edition(cur, user_id, article_ids)
+        if not edition_id:
+            return {"content": None}
         cur.execute(
             "SELECT ai_profile FROM public.user_preferences WHERE user_id = %s AND completed = true",
             (user_id,),
@@ -3361,8 +3292,11 @@ async def get_briefing(
         if not briefing:
             return {"content": None}
 
-        # Cache the briefing
-        with conn.cursor() as cur:
+        # Preferences or feedback may have invalidated the edition during generation.
+        with conn.transaction(), conn.cursor() as cur:
+            _lock_active_user(cur, user_id)
+            if _briefing_edition(cur, user_id, article_ids) != edition_id:
+                return {"content": None}
             cur.execute(
                 """
                 INSERT INTO public.briefing_cache (user_id, content, source_article_ids, generated_at)
@@ -3372,7 +3306,7 @@ async def get_briefing(
                     source_article_ids = EXCLUDED.source_article_ids,
                     generated_at = now()
                 """,
-                (user_id, briefing, [a.get("id") for a in articles[:5]]),
+                (user_id, briefing, article_ids),
             )
 
         return {"content": briefing, "generated_at": _format_datetime_iso(datetime.now(timezone.utc))}
@@ -3408,41 +3342,57 @@ async def accept_interest_suggestion(
     Authorization: str | None = Header(default=None),
     conn=Depends(get_db),
 ):
-    """Accept an interest suggestion — adds it to user's interests."""
-    _require_versioned_reader_write()
+    """Accept a pending suggestion and synchronize both preference formats."""
     token = _require_auth(Authorization)
     user_id = _get_user_id_from_token(conn, token)
+    _require_versioned_reader_write()
+    with conn.transaction(), conn.cursor() as cur:
+        _lock_active_user(cur, user_id)
+        topic, changed = _resolve_suggestion(cur, suggestion_id, user_id, "accepted")
+        if changed:
+            cur.execute(
+                """SELECT interests, user_profile_v2, ai_profile FROM public.user_preferences
+                   WHERE user_id = %s AND completed FOR UPDATE""", (user_id,),
+            )
+            pref = cur.fetchone()
+            if not pref:
+                raise HTTPException(409, "Complete preferences before accepting a suggestion")
+            interests = _parse_interests(pref["interests"]) or {}
+            profile = _parse_profile_v2(pref["user_profile_v2"]) or {}
+            topics = []
+            for item in [*(profile.get("stable_interests") or []), *(interests.get("topics") or []), topic]:
+                if isinstance(item, str) and item.strip() and all(
+                    previous.casefold() != item.strip().casefold() for previous in topics
+                ):
+                    topics.append(item.strip())
+            interests["topics"] = topics
+            profile["stable_interests"] = topics
+            profile.pop("source_selection_brief", None)
+            from app.services.source_discovery import determine_profile_specificity
+            specificity = determine_profile_specificity(interests, pref["ai_profile"])
+            brief = build_source_selection_brief(interests, profile, specificity_level=specificity)
+            _store_preferences(conn, user_id, interests, pref["ai_profile"], profile, brief, True)
+    return {"accepted": True, "topic": topic}
 
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE public.interest_suggestions SET status = 'accepted' WHERE id = %s AND user_id = %s RETURNING topic",
-            (suggestion_id, user_id),
-        )
-        row = cur.fetchone()
-        if not row:
-            raise HTTPException(404, "Suggestion not found")
 
-        # Add topic to user's interests
-        cur.execute("SELECT interests FROM public.user_preferences WHERE user_id = %s", (user_id,))
-        pref_row = cur.fetchone()
-        if pref_row and pref_row.get("interests"):
-            import json as _json
-            try:
-                interests = _json.loads(pref_row["interests"]) if isinstance(pref_row["interests"], str) else pref_row["interests"]
-            except (ValueError, TypeError):
-                interests = {}
-            topics = interests.get("topics", [])
-            if row["topic"] not in topics:
-                topics.append(row["topic"])
-                interests["topics"] = topics
-                cur.execute(
-                    "UPDATE public.user_preferences SET interests = %s, updated_at = now() WHERE user_id = %s",
-                    (_json.dumps(interests), user_id),
-                )
-
-    _clear_user_feed_cache(conn, user_id)
-    _clear_user_source_graph(conn, user_id)
-    return {"accepted": True, "topic": row["topic"]}
+def _resolve_suggestion(cur, suggestion_id, user_id, decision):
+    identifier = _optional_uuid(suggestion_id, "suggestion_id")
+    cur.execute(
+        """SELECT topic, status FROM public.interest_suggestions
+           WHERE id = %s AND user_id = %s FOR UPDATE""", (identifier, user_id),
+    )
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(404, "Suggestion not found")
+    if row["status"] == decision:
+        return row["topic"], False
+    if row["status"] != "pending":
+        raise HTTPException(409, "Suggestion already resolved")
+    cur.execute(
+        "UPDATE public.interest_suggestions SET status = %s WHERE id = %s AND user_id = %s",
+        (decision, identifier, user_id),
+    )
+    return row["topic"], True
 
 
 @app.post("/interests/suggestions/{suggestion_id}/dismiss")
@@ -3454,13 +3404,9 @@ async def dismiss_interest_suggestion(
     """Dismiss an interest suggestion."""
     token = _require_auth(Authorization)
     user_id = _get_user_id_from_token(conn, token)
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE public.interest_suggestions SET status = 'dismissed' WHERE id = %s AND user_id = %s",
-            (suggestion_id, user_id),
-        )
-        if cur.rowcount == 0:
-            raise HTTPException(404, "Suggestion not found")
+    with conn.transaction(), conn.cursor() as cur:
+        _lock_active_user(cur, user_id)
+        _resolve_suggestion(cur, suggestion_id, user_id, "dismissed")
     return {"dismissed": True}
 
 

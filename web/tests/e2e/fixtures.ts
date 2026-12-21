@@ -10,7 +10,7 @@ const LAB_API = /^https?:\/\/[^/]+\/api\/lab(?:\/|$)/
  * fails the test instead of spending production quota or starting a microVM.
  */
 export const test = base.extend({
-  page: async ({ context, page }, use) => {
+  page: async ({ context, page }, providePage) => {
     const unmocked: string[] = []
     // Context routing also covers popups. Service workers are blocked by the
     // config so they cannot bypass this interception.
@@ -24,7 +24,7 @@ export const test = base.extend({
       })
     })
 
-    await use(page)
+    await providePage(page)
 
     expect(unmocked, 'Every Lab API request must have an explicit test mock').toEqual([])
   },

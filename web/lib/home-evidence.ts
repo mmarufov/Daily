@@ -178,10 +178,14 @@ function settledValue<T>(
 
 export async function loadHomeEvidence(): Promise<HomeEvidence> {
   const issues: string[] = []
+  const lab = loadLabIndex()
   const results = await Promise.allSettled([
     loadIndex(),
-    loadLabIndex(),
-    loadLabRun(HOME_RECORDED_RUN_FILE),
+    lab,
+    lab.then(({ manifest }) => {
+      const entry = manifest?.entries.find((item) => item.file === HOME_RECORDED_RUN_FILE)
+      return entry ? loadLabRun(entry) : null
+    }),
     loadOffendingCase(),
     loadGuardExperimentResult(),
     loadDemo(),

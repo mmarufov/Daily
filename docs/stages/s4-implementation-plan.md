@@ -3,7 +3,7 @@
 Created 2026-09-06. Status: **guarded implementation in progress; production activation not started**.
 Current engineering evidence and open exits: [implementation status](s4-implementation-status.md).
 Architecture, observed defects and primary-source rationale: [S4 audit](s4-event-detection-audit.md).
-Progress index: [active plan](plan.md). Upstream readiness: [S3 status](s3-implementation-status.md).
+Progress index: [active plan](../notes/plan.md). Upstream readiness: [S3 status](s3-implementation-status.md).
 
 ## 1. Outcome and scope
 

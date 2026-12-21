@@ -31,18 +31,6 @@ chat_repository = importlib.import_module("app.services.chat_repository")
 source_discovery = importlib.import_module("app.services.source_discovery")
 user_source_pipeline = importlib.import_module("app.services.user_source_pipeline")
 
-def _real_bs4_available() -> bool:
-    """Sibling test modules swap a minimal `bs4` stub into sys.modules at import
-    time, so this must be evaluated when the test runs, not when it is collected.
-    HTML-stripping assertions only mean anything against the real parser."""
-    try:
-        from bs4 import BeautifulSoup
-        return BeautifulSoup("<p>x</p>", "html.parser").get_text(
-            separator=" ", strip=True) == "x"
-    except Exception:
-        return False
-
-
 class TestFeedSuppliedContent(unittest.TestCase):
     """Feed text is retained with provenance, never trusted as display by default."""
 
@@ -53,8 +41,6 @@ class TestFeedSuppliedContent(unittest.TestCase):
         self.assertGreaterEqual(len(extracted), news_ingestion.FEED_CONTENT_MIN_LENGTH)
 
     def test_strips_markup_from_content_encoded(self):
-        if not _real_bs4_available():
-            self.skipTest("sibling test stubbed out bs4")
         entry = {"content": [{"value": "<p>" + ("Real article prose. " * 60) + "</p>"}]}
         extracted = news_ingestion._extract_feed_content(entry)
         self.assertNotIn("<p>", extracted)

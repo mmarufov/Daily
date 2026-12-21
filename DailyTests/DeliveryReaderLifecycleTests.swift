@@ -30,6 +30,17 @@ final class DeliveryReaderLifecycleTests: XCTestCase {
         _ = await task.value
         XCTAssertTrue(model.state.isDisplayingNativeBody)
     }
+    func testMembershipRevocationRemovesBodyAndEndsLoading() async {
+        let detail = article(body: "Previously authorized body")
+        let model = ArticleReaderModel(article: article(), fetchArticle: { _, _ in detail })
+        _ = await model.load(accessToken: "token")
+        XCTAssertTrue(model.state.isDisplayingNativeBody)
+        model.membershipRevoked()
+        model.invalidate()
+        _ = await model.load(accessToken: "token")
+        guard case .unavailable = model.state else { return XCTFail("Expected membership change message") }
+        XCTAssertNil(model.state.article.verifiedNativeBody)
+    }
     func testMissingGrantNeverMakesOfflineBodyEligible() async {
         let model = ArticleReaderModel(article: article(), fetchArticle: { _, _ in throw URLError(.notConnectedToInternet) })
         _ = await model.load(accessToken: nil, cachedDetail: article(body: "Ungrantable body"))

@@ -1,0 +1,2725 @@
+{
+  "components": {
+    "schemas": {
+      "ArticleContentProvenance": {
+        "additionalProperties": true,
+        "description": "Set only when the article has a selected native-text artifact.",
+        "properties": {
+          "completeness": {
+            "title": "Completeness",
+            "type": "string"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "content_version": {
+            "title": "Content Version",
+            "type": "integer"
+          },
+          "extractor_version": {
+            "title": "Extractor Version",
+            "type": "integer"
+          },
+          "fetched_at": {
+            "title": "Fetched At",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "integer"
+          },
+          "rights_policy": {
+            "title": "Rights Policy",
+            "type": "string"
+          },
+          "source_name": {
+            "title": "Source Name",
+            "type": "string"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "title": "ArticleContentProvenance",
+        "type": "object"
+      },
+      "ArticleEventDelivery": {
+        "additionalProperties": true,
+        "description": "Mirrors `event_consumers.public_event_metadata`, which emits exactly these.\n\nAll nine are required on both sides. `NewsArticle+EventDelivery.swift`\ndecodes them with `decode` and then applies its own semantic checks, so a\npartial block is already a hard failure downstream.",
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "assessment_id": {
+            "title": "Assessment Id",
+            "type": "string"
+          },
+          "assessment_version": {
+            "title": "Assessment Version",
+            "type": "string"
+          },
+          "development_id": {
+            "title": "Development Id",
+            "type": "string"
+          },
+          "development_version": {
+            "title": "Development Version",
+            "type": "integer"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "event_version": {
+            "title": "Event Version",
+            "type": "integer"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          },
+          "valid_until": {
+            "title": "Valid Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "event_version",
+          "assessment_id",
+          "assessment_version",
+          "development_id",
+          "development_version",
+          "tier",
+          "as_of",
+          "valid_until"
+        ],
+        "title": "ArticleEventDelivery",
+        "type": "object"
+      },
+      "ArticleImage": {
+        "additionalProperties": true,
+        "description": "Mirrors the gated image object in `article_content.serialize_article`.\n\n`url`, `origin` and `illustrative` are required because the producer only\nemits the object at all once it has validated them, and because\n`NewsArticle.ArticleImage` decodes all three with `decode` rather than\n`decodeIfPresent`. A null here already fails the client, so failing the\nserver first at least puts it in a log.",
+        "properties": {
+          "attribution": {
+            "title": "Attribution",
+            "type": "string"
+          },
+          "illustrative": {
+            "title": "Illustrative",
+            "type": "boolean"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "origin",
+          "illustrative"
+        ],
+        "title": "ArticleImage",
+        "type": "object"
+      },
+      "ArticlePresentation": {
+        "additionalProperties": true,
+        "description": "The reader-presentation envelope. Always present on every article.\n\n`validated_at` and `offline_valid_until` are declared because\n`NewsArticle.ArticlePresentation` reads them, but `GET /feed` never sends\nthem: `delivery_contract.native_lease` is wired only into\n`GET /feed/{article_id}`.",
+        "properties": {
+          "access_hint": {
+            "title": "Access Hint",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "body_state": {
+            "title": "Body State",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "offline_valid_until": {
+            "title": "Offline Valid Until",
+            "type": "string"
+          },
+          "original_url": {
+            "title": "Original Url",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/ArticleContentProvenance"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "validated_at": {
+            "title": "Validated At",
+            "type": "string"
+          }
+        },
+        "title": "ArticlePresentation",
+        "type": "object"
+      },
+      "ArticlePublisher": {
+        "additionalProperties": true,
+        "properties": {
+          "canonical_url": {
+            "title": "Canonical Url",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "title": "ArticlePublisher",
+        "type": "object"
+      },
+      "DeliveryMetadata": {
+        "additionalProperties": true,
+        "description": "Mirrors `delivery_contract.metadata`.\n\nPresent only when the client sent `X-Daily-Delivery-Version: 1` and the\nstored edition row carries a `publication_sequence`. `negotiated()` strips\nit for every other version.",
+        "properties": {
+          "edition_id": {
+            "title": "Edition Id",
+            "type": "string"
+          },
+          "published_at": {
+            "title": "Published At",
+            "type": "string"
+          },
+          "reader_generation": {
+            "title": "Reader Generation",
+            "type": "integer"
+          },
+          "reader_revision": {
+            "title": "Reader Revision",
+            "type": "integer"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "valid_until": {
+            "title": "Valid Until",
+            "type": "string"
+          },
+          "validated_at": {
+            "title": "Validated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "edition_id",
+          "sequence",
+          "published_at",
+          "validated_at",
+          "valid_until",
+          "reader_generation",
+          "reader_revision"
+        ],
+        "title": "DeliveryMetadata",
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "description": "FastAPI's `HTTPException` body. Declared so 401 and 503 are not undocumented.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "FeedArticle": {
+        "additionalProperties": true,
+        "description": "The article shape.\n\nUntil now this contract existed in exactly one place and it was on the\nclient, in `Daily/Features/News/Models/NewsArticle.swift`. The split below\nmirrors both ends precisely:\n\n* `id` and `title` are the only required fields, because they are the only\n  two the Swift decoder reads with `decode` rather than `decodeIfPresent`.\n  A null in either already fails the whole feed decode on the client.\n* Everything in the first group is emitted unconditionally by\n  `article_content.serialize_article`, but nullably.\n* Everything in the second group depends on which serving path ran: S7\n  ranking, the S5 reader, or pure legacy. None of them can be required.",
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "body_excerpt": {
+            "title": "Body Excerpt",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "cluster_id": {
+            "title": "Cluster Id",
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "delivery_position": {
+            "title": "Delivery Position",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "event_delivery": {
+            "$ref": "#/components/schemas/ArticleEventDelivery"
+          },
+          "feed_request_id": {
+            "title": "Feed Request Id",
+            "type": "string"
+          },
+          "feed_role": {
+            "title": "Feed Role",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "image": {
+            "$ref": "#/components/schemas/ArticleImage"
+          },
+          "image_url": {
+            "title": "Image Url",
+            "type": "string"
+          },
+          "importance_score": {
+            "title": "Importance Score",
+            "type": "number"
+          },
+          "matched_profile_signals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched Profile Signals",
+            "type": "array"
+          },
+          "presentation": {
+            "$ref": "#/components/schemas/ArticlePresentation"
+          },
+          "published_at": {
+            "title": "Published At",
+            "type": "string"
+          },
+          "publisher": {
+            "$ref": "#/components/schemas/ArticlePublisher"
+          },
+          "reader_generation": {
+            "title": "Reader Generation",
+            "type": "integer"
+          },
+          "reader_revision": {
+            "title": "Reader Revision",
+            "type": "integer"
+          },
+          "relevance_reason": {
+            "title": "Relevance Reason",
+            "type": "string"
+          },
+          "relevance_score": {
+            "title": "Relevance Score",
+            "type": "number"
+          },
+          "relevant": {
+            "title": "Relevant",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "why_now": {
+            "title": "Why Now",
+            "type": "string"
+          },
+          "why_this_story": {
+            "title": "Why This Story",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "FeedArticle",
+        "type": "object"
+      },
+      "FeedResponse": {
+        "additionalProperties": true,
+        "description": "Response for `GET /feed`.\n\nOnly `status` and `articles` are unconditional. `article_count` is not:\nthe pure-legacy path returns `{status, articles}` and nothing else.\n\nThe `status` set is wider than the client's `BackendService.FeedStatus`,\nwhich has no `disabled` case. Narrowing the model to match the client would\nturn an unexpected status into a 500 instead of a decode failure, which\ntrades one outage for another, so the model carries the server's real set.",
+        "properties": {
+          "article_count": {
+            "title": "Article Count",
+            "type": "integer"
+          },
+          "articles": {
+            "items": {
+              "$ref": "#/components/schemas/FeedArticle"
+            },
+            "title": "Articles",
+            "type": "array"
+          },
+          "assembly_recipe": {
+            "title": "Assembly Recipe",
+            "type": "string"
+          },
+          "build_time_seconds": {
+            "title": "Build Time Seconds",
+            "type": "number"
+          },
+          "coverage": {
+            "additionalProperties": true,
+            "title": "Coverage",
+            "type": "object"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/DeliveryMetadata"
+          },
+          "feed_request_id": {
+            "title": "Feed Request Id",
+            "type": "string"
+          },
+          "personalization_status": {
+            "title": "Personalization Status",
+            "type": "string"
+          },
+          "profile_specificity": {
+            "title": "Profile Specificity",
+            "type": "string"
+          },
+          "quality_met": {
+            "title": "Quality Met",
+            "type": "boolean"
+          },
+          "ranking_recipe": {
+            "title": "Ranking Recipe",
+            "type": "string"
+          },
+          "reader": {
+            "additionalProperties": true,
+            "title": "Reader",
+            "type": "object"
+          },
+          "reader_generation": {
+            "title": "Reader Generation",
+            "type": "integer"
+          },
+          "reader_revision": {
+            "title": "Reader Revision",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "retry_after_seconds": {
+            "title": "Retry After Seconds",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "building",
+              "unavailable",
+              "needs_build",
+              "needs_discovery",
+              "needs_reader_review",
+              "disabled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "FeedResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Interests": {
+        "additionalProperties": true,
+        "description": "Legacy interests. Additional fields survive a read and write cycle.",
+        "properties": {
+          "excluded_topics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Topics",
+            "type": "array"
+          },
+          "industries": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Industries",
+            "type": "array"
+          },
+          "locations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Locations",
+            "type": "array"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "people": {
+            "items": {
+              "type": "string"
+            },
+            "title": "People",
+            "type": "array"
+          },
+          "topics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "title": "Interests",
+        "type": "object"
+      },
+      "SourceSelectionBrief": {
+        "additionalProperties": true,
+        "description": "Mirrors `profile_model._empty_source_selection_brief`.",
+        "properties": {
+          "coverage_targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Coverage Targets",
+            "type": "array"
+          },
+          "must_avoid_topics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Must Avoid Topics",
+            "type": "array"
+          },
+          "must_cover_entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Must Cover Entities",
+            "type": "array"
+          },
+          "preferred_source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Preferred Source Types",
+            "type": "array"
+          },
+          "priority_topics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Priority Topics",
+            "type": "array"
+          },
+          "specificity_level": {
+            "default": "mixed",
+            "enum": [
+              "specific",
+              "mixed",
+              "broad"
+            ],
+            "title": "Specificity Level",
+            "type": "string"
+          }
+        },
+        "title": "SourceSelectionBrief",
+        "type": "object"
+      },
+      "UserPreferences": {
+        "additionalProperties": true,
+        "description": "Reader settings. A save also returns the profile specificity and setup status.",
+        "properties": {
+          "ai_profile": {
+            "title": "Ai Profile",
+            "type": "string"
+          },
+          "completed": {
+            "default": false,
+            "title": "Completed",
+            "type": "boolean"
+          },
+          "completed_at": {
+            "title": "Completed At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "interests": {
+            "$ref": "#/components/schemas/Interests"
+          },
+          "profile_specificity": {
+            "enum": [
+              "specific",
+              "mixed",
+              "broad"
+            ],
+            "title": "Profile Specificity",
+            "type": "string"
+          },
+          "setup_required": {
+            "title": "Setup Required",
+            "type": "boolean"
+          },
+          "source_selection_brief": {
+            "$ref": "#/components/schemas/SourceSelectionBrief"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "user_profile_v2": {
+            "$ref": "#/components/schemas/UserProfileV2"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "UserPreferences",
+        "type": "object"
+      },
+      "UserPreferencesUpdate": {
+        "additionalProperties": false,
+        "description": "Save reader preferences. Unknown top-level fields produce a validation error.",
+        "properties": {
+          "ai_profile": {
+            "minLength": 1,
+            "title": "Ai Profile",
+            "type": "string"
+          },
+          "completed": {
+            "default": true,
+            "title": "Completed",
+            "type": "boolean"
+          },
+          "interests": {
+            "$ref": "#/components/schemas/Interests"
+          },
+          "user_profile_v2": {
+            "$ref": "#/components/schemas/UserProfileV2"
+          }
+        },
+        "required": [
+          "ai_profile"
+        ],
+        "title": "UserPreferencesUpdate",
+        "type": "object"
+      },
+      "UserProfileV2": {
+        "additionalProperties": true,
+        "description": "Reader preferences and the source selection brief derived from them.",
+        "properties": {
+          "content_depth": {
+            "default": "balanced",
+            "enum": [
+              "breaking",
+              "balanced",
+              "deep"
+            ],
+            "title": "Content Depth",
+            "type": "string"
+          },
+          "current_interests": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Current Interests",
+            "type": "array"
+          },
+          "excluded_topics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Topics",
+            "type": "array"
+          },
+          "expanded_exclusions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Expanded Exclusions",
+            "type": "array"
+          },
+          "industries": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Industries",
+            "type": "array"
+          },
+          "life_context": {
+            "default": "",
+            "title": "Life Context",
+            "type": "string"
+          },
+          "locations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Locations",
+            "type": "array"
+          },
+          "people": {
+            "items": {
+              "type": "string"
+            },
+            "title": "People",
+            "type": "array"
+          },
+          "source_selection_brief": {
+            "$ref": "#/components/schemas/SourceSelectionBrief"
+          },
+          "stable_interests": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stable Interests",
+            "type": "array"
+          },
+          "tone_preferences": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tone Preferences",
+            "type": "array"
+          },
+          "utility_priorities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Utility Priorities",
+            "type": "array"
+          }
+        },
+        "title": "UserProfileV2",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "description": "Daily session token returned by the sign-in endpoint.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Daily API",
+    "version": "0.2.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/admin/client-diagnostics": {
+      "get": {
+        "description": "What broke, in which build, how often. Crash reports nobody can read\naren't crash reporting; this is the read path, guarded by ADMIN_API_KEY.",
+        "operationId": "admin_client_diagnostics",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Client Diagnostics"
+      }
+    },
+    "/admin/extraction-stats": {
+      "get": {
+        "description": "Authoritative article outcomes plus diagnostic extractor-rung telemetry.",
+        "operationId": "admin_extraction_stats",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Extraction Stats"
+      }
+    },
+    "/auth/apple": {
+      "post": {
+        "description": "Authenticate with Apple - verify token and create/update user",
+        "operationId": "auth_apple",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Auth Apple"
+      }
+    },
+    "/auth/google": {
+      "post": {
+        "description": "Authenticate with Google - verify token and create/update user",
+        "operationId": "auth_google",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Auth Google"
+      }
+    },
+    "/auth/session": {
+      "delete": {
+        "description": "Sign out: revoke the session this request authenticated with.\n\nSign-out used to be entirely client-side -- the app deleted its Keychain copy\nof the token and the server row lived on for its full 30 days, so a token\ncaptured before sign-out kept working. Idempotent by design: a client that\nretries, or that signs out with a token the server already dropped, gets 200\nand `revoked: false` rather than an error it would have to special-case.",
+        "operationId": "revoke_current_session",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Current Session"
+      }
+    },
+    "/auth/sessions": {
+      "delete": {
+        "description": "Sign out everywhere: revoke every session for this account.",
+        "operationId": "revoke_all_user_sessions",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke All User Sessions"
+      }
+    },
+    "/briefing": {
+      "get": {
+        "description": "Return the user's morning briefing. Cached for 4 hours.",
+        "operationId": "get_briefing",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Briefing"
+      }
+    },
+    "/categories": {
+      "get": {
+        "description": "Return article categories with counts from the last 24 hours.",
+        "operationId": "get_categories",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Categories"
+      }
+    },
+    "/chat": {
+      "post": {
+        "description": "General chat with AI - requires authentication.\nSupports optional conversation history and article context for the\n\"Discuss Article\" feature.",
+        "operationId": "chat",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat"
+      }
+    },
+    "/chat/interests": {
+      "post": {
+        "description": "Onboarding chat specifically about user's news interests.\n\nThis endpoint does NOT save anything by itself; the client will call\n/user/preferences with the final summary when user taps Save.",
+        "operationId": "chat_interests",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat Interests"
+      }
+    },
+    "/chat/threads": {
+      "get": {
+        "operationId": "list_chat_threads",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 40,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Chat Threads"
+      },
+      "post": {
+        "operationId": "create_chat_thread",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Chat Thread"
+      }
+    },
+    "/chat/threads/{thread_id}": {
+      "get": {
+        "operationId": "get_chat_thread",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Chat Thread"
+      }
+    },
+    "/client-diagnostics": {
+      "post": {
+        "description": "Accept a batch of MetricKit crash/hang reports from the iOS client.",
+        "operationId": "submit_client_diagnostics",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Client Diagnostics"
+      }
+    },
+    "/entities": {
+      "get": {
+        "description": "List user's pinned entities.",
+        "operationId": "list_entity_pins",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Entity Pins"
+      },
+      "post": {
+        "description": "Pin a new entity for tracking.",
+        "operationId": "create_entity_pin",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Entity Pin"
+      }
+    },
+    "/entities/{entity_id}": {
+      "delete": {
+        "description": "Unpin an entity.",
+        "operationId": "delete_entity_pin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Entity Pin"
+      }
+    },
+    "/feed": {
+      "get": {
+        "description": "Return cached feed state for the authenticated user.\n\nThe `limit` bounds are `Query` constraints rather than the hand-written\ncheck the other three feed routes still carry, so they reach the schema and\nthe generated client enforces them before a request is sent.",
+        "operationId": "get_feed",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Daily-Event-Expiry",
+            "required": false,
+            "schema": {
+              "title": "X-Daily-Event-Expiry",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Daily-Edition-Version",
+            "required": false,
+            "schema": {
+              "title": "X-Daily-Edition-Version",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Daily-Delivery-Version",
+            "required": false,
+            "schema": {
+              "title": "X-Daily-Delivery-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Revisionless preference writes are disabled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Edition temporarily unavailable; retry after `retry_after_seconds`"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Feed"
+      }
+    },
+    "/feed/build": {
+      "post": {
+        "description": "Build the authenticated user's feed from their active source graph.",
+        "operationId": "build_feed",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Daily-Event-Expiry",
+            "required": false,
+            "schema": {
+              "title": "X-Daily-Event-Expiry",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Daily-Edition-Version",
+            "required": false,
+            "schema": {
+              "title": "X-Daily-Edition-Version",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Daily-Delivery-Version",
+            "required": false,
+            "schema": {
+              "title": "X-Daily-Delivery-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Build Feed"
+      }
+    },
+    "/feed/feedback": {
+      "post": {
+        "operationId": "submit_feed_feedback",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Feed Feedback"
+      }
+    },
+    "/feed/refresh": {
+      "post": {
+        "description": "Refresh the authenticated user's feed from their current source graph.",
+        "operationId": "refresh_feed",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Daily-Event-Expiry",
+            "required": false,
+            "schema": {
+              "title": "X-Daily-Event-Expiry",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Daily-Edition-Version",
+            "required": false,
+            "schema": {
+              "title": "X-Daily-Edition-Version",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Daily-Delivery-Version",
+            "required": false,
+            "schema": {
+              "title": "X-Daily-Delivery-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Feed"
+      }
+    },
+    "/feed/{article_id}": {
+      "get": {
+        "description": "Return the materialized article presentation; never fetch outbound here.",
+        "operationId": "get_feed_article",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "article_id",
+            "required": true,
+            "schema": {
+              "title": "Article Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Daily-Delivery-Version",
+            "required": false,
+            "schema": {
+              "title": "X-Daily-Delivery-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Feed Article"
+      }
+    },
+    "/healthz": {
+      "get": {
+        "description": "Liveness probe. Cheap: no DB, no external calls.\n\nReports the build so a stale deploy is visible without guessing: production\nsilently ran a months-old image while `main` moved on.",
+        "operationId": "healthz",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Healthz"
+      }
+    },
+    "/interests/suggestions": {
+      "get": {
+        "description": "List pending interest suggestions for a user.",
+        "operationId": "list_interest_suggestions",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Interest Suggestions"
+      }
+    },
+    "/interests/suggestions/{suggestion_id}/accept": {
+      "post": {
+        "description": "Accept a pending suggestion and synchronize both preference formats.",
+        "operationId": "accept_interest_suggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Interest Suggestion"
+      }
+    },
+    "/interests/suggestions/{suggestion_id}/dismiss": {
+      "post": {
+        "description": "Dismiss an interest suggestion.",
+        "operationId": "dismiss_interest_suggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Interest Suggestion"
+      }
+    },
+    "/me": {
+      "get": {
+        "description": "Get current user by verifying session token",
+        "operationId": "me",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Me"
+      }
+    },
+    "/reading-events": {
+      "post": {
+        "description": "Batch submit reading events from iOS client.",
+        "operationId": "submit_reading_events",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Reading Events"
+      }
+    },
+    "/readyz": {
+      "get": {
+        "description": "Readiness probe. Confirms DB access and the deployed S2 contract.",
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Readyz"
+      }
+    },
+    "/search/semantic": {
+      "post": {
+        "description": "Search articles by semantic similarity using pgvector embeddings.",
+        "operationId": "semantic_search",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Semantic Search"
+      }
+    },
+    "/sources": {
+      "get": {
+        "operationId": "list_sources",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Sources"
+      }
+    },
+    "/sources/discover": {
+      "post": {
+        "description": "Discover the source graph for the authenticated user.",
+        "operationId": "discover_sources",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discover Sources"
+      }
+    },
+    "/user/account": {
+      "delete": {
+        "description": "Delete the authenticated account and everything keyed to it.\n\nReturns once the account is durably dead (sessions and identities gone,\n`is_deleted` set, identifying columns cleared). The cascading row purge is\nattempted inline and retried by `_account_maintenance_loop` if it doesn't\ncomplete, so `purged: false` means \"finishing shortly\", never \"kept\".",
+        "operationId": "delete_user_account",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete User Account"
+      }
+    },
+    "/user/preferences": {
+      "get": {
+        "description": "Fetch current user's news preferences and onboarding completion flag.",
+        "operationId": "get_user_preferences",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPreferences"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get User Preferences"
+      },
+      "post": {
+        "description": "Save the reader's interest onboarding result.\n\nThe body shape is `UserPreferencesUpdate`, so the request contract lives in\n`api_models.py` rather than in this docstring, and a client that sends the\nwrong shape gets a 422 naming the field.\n\nThis endpoint assumes `ai_profile` and `interests` are already computed on\nthe client. The main onboarding flow should use `/user/preferences/complete`\ninstead, which asks the model to summarize the chat history.",
+        "operationId": "save_user_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPreferencesUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPreferences"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Revisionless preference writes are disabled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save User Preferences"
+      }
+    },
+    "/user/preferences/complete": {
+      "post": {
+        "description": "Take the full onboarding chat history, ask AI to summarize it into a compact\nfiltering prompt and structured interests, then save that profile for the user.\n\nExpected payload:\n- history: list of { \"role\": \"user\" | \"assistant\", \"content\": \"...\" }",
+        "operationId": "complete_user_preferences",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Complete User Preferences"
+      }
+    },
+    "/user/reader": {
+      "get": {
+        "operationId": "get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get"
+      },
+      "patch": {
+        "operationId": "patch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch"
+      }
+    },
+    "/user/reader/operations/{operation_id}": {
+      "get": {
+        "operationId": "operation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "title": "Operation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Operation"
+      }
+    },
+    "/user/reader/proposals": {
+      "post": {
+        "operationId": "proposal",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Proposal"
+      }
+    },
+    "/user/reader/reset-learning": {
+      "post": {
+        "operationId": "reset",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset"
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "production",
+      "url": "https://daily-backend.fly.dev"
+    }
+  ]
+}

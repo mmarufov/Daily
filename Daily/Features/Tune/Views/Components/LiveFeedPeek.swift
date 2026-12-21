@@ -28,9 +28,7 @@ struct LiveFeedPeek: View {
                     .transition(.opacity.combined(with: .move(edge: .leading)))
 
                     if index < articles.count - 1 {
-                        Rectangle()
-                            .fill(EditionPalette.sepia)
-                            .frame(height: EditionPalette.hairlineWidth)
+                        EditionDivider()
                     }
                 }
             }

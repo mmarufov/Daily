@@ -95,7 +95,8 @@ def finalize_feed(conn, user_id, result):
     from .reader_repository import load_reader, publication_guard, ReaderConflict
     from .reader_feedback import record_delivery
     snapshot = load_reader(conn, user_id)
-    if (result.get("reader_generation"), result.get("reader_revision")) != (snapshot["generation"], snapshot["revision"]):
+    if (result.get("reader_generation"), result.get("reader_revision"),
+            result.get("_reader_learning_revision", snapshot["learning_revision"])) != stamp(snapshot):
         raise ReaderConflict("reader_changed", snapshot)
     with publication_guard(conn, user_id, snapshot):
         articles = filter_articles(snapshot, result.get("articles", []))
@@ -115,7 +116,8 @@ def finalize_feed(conn, user_id, result):
                    "reader_revision": snapshot["revision"],
                    "delivery_position": a.get("delivery_position", position)}
                   for position, a in enumerate(articles)]
-        return {**result, "articles": public, "article_count": len(public), "feed_request_id": request_id}
+        envelope = {k: v for k, v in result.items() if not k.startswith("_reader_")}
+        return {**envelope, "articles": public, "article_count": len(public), "feed_request_id": request_id}
 
 
 def serve_feed(conn, user_id, *, limit=50):
@@ -125,7 +127,7 @@ def serve_feed(conn, user_id, *, limit=50):
     from .reader_repository import load_reader, publication_guard
     from .reader_retrieval import build_reader_candidates
     from .article_content import serialize_article
-    from .reader_feedback import adjust_candidates, record_delivery
+    from .reader_feedback import adjust_candidates
 
     snapshot = load_reader(conn, user_id)
     if snapshot.get("migration_status") == "needs_review":
@@ -139,7 +141,8 @@ def serve_feed(conn, user_id, *, limit=50):
     request_id = str(uuid.uuid4())
     with publication_guard(conn, user_id, snapshot):
         selected = filter_articles(snapshot, selected)
-        record_delivery(conn, user_id, request_id, snapshot, selected)
+        # Only finalize_feed knows the delivered order after priority composition.
+        # A receipt here would pin a preliminary position through ON CONFLICT.
         articles = []
         labels = {i["id"]: i["label"] for i in snapshot["profile"]["intents"]}
         for candidate in selected:
@@ -156,7 +159,8 @@ def serve_feed(conn, user_id, *, limit=50):
             articles.append(item)
     return {"status": "ready", "articles": articles, "article_count": len(articles),
             "feed_request_id": request_id, "reader_generation": snapshot["generation"],
-            "reader_revision": snapshot["revision"], "quality_met": False,
+            "reader_revision": snapshot["revision"], "_reader_learning_revision": snapshot["learning_revision"],
+            "quality_met": False,
             "personalization_status": "experimental" if os.getenv("S5_SEMANTIC_ENABLED") == "true" else "lexical",
             "coverage": {"returned": len(articles), "quality_evaluated": False}}
 

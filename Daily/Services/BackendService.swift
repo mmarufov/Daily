@@ -5,6 +5,7 @@
 //  Created by Muhammadjon on 3/11/25.
 //
 
+import DailyAPI
 import Foundation
 
 final class BackendService {
@@ -90,35 +91,76 @@ final class BackendService {
         return request
     }
 
+    /// `GET /feed`, through the generated client in `DailyAPI`.
+    ///
+    /// The URL, the query item, the three edition headers, the bearer token and
+    /// the status-code check used to be written out here by hand. They are now
+    /// the operation's signature, generated from `openapi.json`, so a backend
+    /// change to any of them stops this file compiling.
+    ///
+    /// The signature is unchanged on purpose: `NewsViewModel` and its tests do
+    /// not move for this.
     func fetchFeedState(
         accessToken: String,
         limit: Int = 50
     ) async throws -> FeedResponse {
-        let endpoint = baseURL.appendingPathComponent("/feed")
         let authGeneration = AuthService.shared.sessionGeneration
-        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
-        let queryItems = [URLQueryItem(name: "limit", value: "\(limit)")]
-        components?.queryItems = queryItems
-
-        guard let url = components?.url else {
-            throw NSError(domain: "BackendService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"])
-        }
-
-        let request = Self.editionRequest(url: url, accessToken: accessToken, method: "GET")
-        let (data, response) = try await articleSession.data(for: request)
-
-        guard let http = response as? HTTPURLResponse else {
-            throw NSError(domain: "BackendService", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid response"])
-        }
-
-        guard (200..<300).contains(http.statusCode) else {
-            let errorMessage = String(data: data, encoding: .utf8) ?? "Request failed with status \(http.statusCode)"
-            throw NSError(domain: "BackendService", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: errorMessage])
-        }
-
+        let payload = try await feedClient.feed(token: accessToken, limit: limit)
         guard authGeneration == AuthService.shared.sessionGeneration else { throw CancellationError() }
-        let feedResponse = try await Self.decodeDelivery(FeedResponse.self, data: data)
-        return feedResponse
+
+        guard let status = FeedStatus(rawValue: payload.status.rawValue) else {
+            // The schema admits one status this client has never handled. Say
+            // so, rather than decoding to a plausible-looking empty feed.
+            throw NSError(
+                domain: "BackendService",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Unsupported feed status: \(payload.status.rawValue)"]
+            )
+        }
+
+        // `NewsArticle` and `DeliveryMetadata` keep their own decoders. Both
+        // carry validation that a field-by-field copy would have to duplicate:
+        // event-delivery expiry and its sha256 and span checks in the first,
+        // three accepted ISO8601 shapes in the second. Re-encoding the
+        // schema-validated values and handing them to the decoder that already
+        // works is cheaper than owning a second copy of those rules.
+        let articles = try await Self.reinterpret([NewsArticle].self, from: payload.articles ?? [])
+        let delivery = try payload.delivery.map { try Self.reinterpretSync(DeliveryMetadata.self, from: $0) }
+
+        return FeedResponse(
+            status: status,
+            articles: articles,
+            feedRequestId: payload.feedRequestId,
+            articleCount: payload.articleCount,
+            qualityMet: payload.qualityMet,
+            buildTimeSeconds: payload.buildTimeSeconds,
+            profileSpecificity: payload.profileSpecificity,
+            delivery: delivery,
+            reason: payload.reason,
+            retryAfterSeconds: payload.retryAfterSeconds
+        )
+    }
+
+    /// The typed feed client, sharing `articleSession`'s short timeouts.
+    ///
+    /// A detail read has to fail into the reader's recoverable state rather
+    /// than spin forever, which is why that session exists; routing the
+    /// generated client through it keeps that property.
+    private lazy var feedClient = DailyAPIClient(serverURL: baseURL, session: articleSession)
+
+    /// Re-encode a schema-validated value and decode it with the app's decoder.
+    nonisolated private static func reinterpret<T: Decodable & Sendable>(
+        _ type: T.Type,
+        from value: some Encodable & Sendable
+    ) async throws -> T {
+        try await decodeDelivery(type, data: JSONEncoder().encode(value))
+    }
+
+    nonisolated private static func reinterpretSync<T: Decodable>(
+        _ type: T.Type,
+        from value: some Encodable
+    ) throws -> T {
+        try iso8601Decoder.decode(type, from: JSONEncoder().encode(value))
     }
 
     /// Convenience wrapper for legacy callers that only need ready articles.
@@ -444,44 +486,26 @@ final class BackendService {
         }
 
         return AsyncThrowingStream { continuation in
-            Task {
-                var currentEvent: String?
-                var dataLines: [String] = []
-
+            let task = Task {
+                var decoder = ChatStreamDecoder()
                 do {
                     for try await line in bytes.lines {
-                        if line.isEmpty {
-                            if let currentEvent, !dataLines.isEmpty {
-                                let payload = dataLines.joined(separator: "\n")
-                                let data = Data(payload.utf8)
-                                do {
-                                    let event = try StreamingEvent.decode(event: currentEvent, data: data)
-                                    continuation.yield(event)
-                                } catch {
-                                    continuation.finish(throwing: error)
-                                    return
-                                }
-                            }
-
-                            currentEvent = nil
-                            dataLines.removeAll(keepingCapacity: true)
-                            continue
-                        }
-
-                        if line.hasPrefix("event:") {
-                            currentEvent = line.replacingOccurrences(of: "event:", with: "").trimmingCharacters(in: .whitespaces)
-                        } else if line.hasPrefix("data:") {
-                            let value = line.replacingOccurrences(of: "data:", with: "")
-                                .trimmingCharacters(in: .whitespaces)
-                            dataLines.append(value)
+                        try Task.checkCancellation()
+                        guard let event = try decoder.receive(line) else { continue }
+                        continuation.yield(event)
+                        switch event {
+                        case .done, .error:
+                            continuation.finish()
+                            return
+                        default: break
                         }
                     }
-
-                    continuation.finish()
+                    continuation.finish(throwing: URLError(.networkConnectionLost))
                 } catch {
                     continuation.finish(throwing: error)
                 }
             }
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 
@@ -762,63 +786,28 @@ final class BackendService {
         }
     }
 
-    func fetchUserPreferences(accessToken: String) async throws -> UserPreferencesResponse {
-        let endpoint = baseURL.appendingPathComponent("/user/preferences")
-
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "GET"
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-        let (data, response) = try await urlSession.data(for: request)
-
-        guard let http = response as? HTTPURLResponse else {
-            throw NSError(domain: "BackendService", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid response"])
-        }
-
-        guard (200..<300).contains(http.statusCode) else {
-            let errorMessage = String(data: data, encoding: .utf8) ?? "Request failed with status \(http.statusCode)"
-            throw NSError(domain: "BackendService", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: errorMessage])
-        }
-
-        return try Self.iso8601Decoder.decode(UserPreferencesResponse.self, from: data)
+    /// `GET /user/preferences`, through the generated client in `DailyAPI`.
+    ///
+    /// Returns the schema type rather than the hand-written
+    /// `UserPreferencesResponse`, whose `interests` and `user_profile_v2` were
+    /// `[String: AnyCodable]`: an untyped bag that every caller had to
+    /// subscript and cast. The fields the preference editor writes are now
+    /// named and typed all the way from `api_models.py` to the call site.
+    ///
+    /// `saveUserPreferences` used to sit beside this, hand-building a
+    /// `[String: Any]` body with `JSONSerialization`. It is gone:
+    /// `PreferencesClient` calls `DailyAPI` directly.
+    func preferencesPayload(accessToken: String) async throws -> PreferencesPayload {
+        try await preferencesClient.preferences(token: accessToken)
     }
 
-    func saveUserPreferences(
-        accessToken: String,
-        interests: [String: Any],
-        aiProfile: String,
-        userProfileV2: [String: Any]? = nil,
-        completed: Bool = true
-    ) async throws -> UserPreferencesResponse {
-        let endpoint = baseURL.appendingPathComponent("/user/preferences")
-
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-        let body: [String: Any] = [
-            "interests": interests,
-            "ai_profile": aiProfile,
-            "user_profile_v2": userProfileV2 ?? [:],
-            "completed": completed
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, response) = try await urlSession.data(for: request)
-
-        guard let http = response as? HTTPURLResponse else {
-            throw NSError(domain: "BackendService", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid response"])
-        }
-
-        guard (200..<300).contains(http.statusCode) else {
-            let errorMessage = String(data: data, encoding: .utf8) ?? "Request failed with status \(http.statusCode)"
-            throw NSError(domain: "BackendService", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: errorMessage])
-        }
-
-        return try Self.iso8601Decoder.decode(UserPreferencesResponse.self, from: data)
+    /// Kept under the old name for `MainTabView`, which only reads `completed`.
+    func fetchUserPreferences(accessToken: String) async throws -> PreferencesPayload {
+        try await preferencesPayload(accessToken: accessToken)
     }
+
+    /// Shares `urlSession`, matching what the hand-written calls used.
+    private lazy var preferencesClient = DailyAPIClient(serverURL: baseURL, session: urlSession)
 
     /// Let the backend/AI summarize full chat history and store a compact profile.
     func completeUserPreferences(
@@ -1030,7 +1019,8 @@ final class BackendService {
 
         let (_, response) = try await urlSession.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw NSError(domain: "BackendService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to delete entity"])
+            throw NSError(domain: "BackendService", code: (response as? HTTPURLResponse)?.statusCode ?? -1,
+                          userInfo: [NSLocalizedDescriptionKey: "Failed to delete entity"])
         }
     }
 
@@ -1060,7 +1050,8 @@ final class BackendService {
 
         let (_, response) = try await urlSession.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw NSError(domain: "BackendService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to accept suggestion"])
+            throw NSError(domain: "BackendService", code: (response as? HTTPURLResponse)?.statusCode ?? -1,
+                          userInfo: [NSLocalizedDescriptionKey: "Failed to accept suggestion"])
         }
     }
 
@@ -1073,7 +1064,8 @@ final class BackendService {
 
         let (_, response) = try await urlSession.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw NSError(domain: "BackendService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to dismiss suggestion"])
+            throw NSError(domain: "BackendService", code: (response as? HTTPURLResponse)?.statusCode ?? -1,
+                          userInfo: [NSLocalizedDescriptionKey: "Failed to dismiss suggestion"])
         }
     }
 }

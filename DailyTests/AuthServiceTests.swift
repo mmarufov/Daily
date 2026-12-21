@@ -297,6 +297,73 @@ final class AuthServiceTests: XCTestCase {
         XCTAssertEqual(service.state, .unauthenticated)
     }
 
+    func testLateDeletionCannotSignOutTheNextSessionOrReuseItsCredentials() async throws {
+        let tokenStore = TestAuthTokenStore(["app_token": "token-a", "app_user_id": "user-a"])
+        let api = DelayedDeletion()
+        let service = makeService(tokenStore: tokenStore, recorder: CleanupRecorder(), accountAPI: api)
+        let editor = PreferencesClient.live(auth: service)
+        let deletion = Task { try await service.deleteAccount() }
+        await waitUntilAsync { await api.waiting }
+        service.signOut()
+        AuthURLProtocolStub.handler = { request in
+            let body = Data(
+                #"{"token":"token-b","user":{"id":"user-b","email":"b@example.com","display_name":"B","photo_url":null}}"#.utf8
+            )
+            return (self.response(for: request, statusCode: 200), body)
+        }
+        try await service.authenticateWithGoogle(idToken: "provider-token-b")
+        await api.confirm()
+        try await deletion.value
+
+        XCTAssertEqual(service.currentUser?.id, "user-b")
+        XCTAssertEqual(service.getAccessToken(), "token-b")
+        do {
+            try await editor.save(PreferencesDraft(), false)
+            XCTFail("Stale editor accepted a new session")
+        } catch {
+            XCTAssertEqual(error as? PreferencesError, .sessionExpired)
+        }
+    }
+
+    func testArticleQuestionStreamsAnAnswerAndKeepsInterruptedDraft() async throws {
+        let service = makeService(tokenStore: TestAuthTokenStore(), recorder: CleanupRecorder())
+        AuthURLProtocolStub.handler = { request in
+            let body = Data(
+                #"{"token":"abc","user":{"id":"reader","email":"a@example.com","display_name":"A","photo_url":null}}"#.utf8
+            )
+            return (self.response(for: request, statusCode: 200), body)
+        }
+        try await service.authenticateWithGoogle(idToken: "provider-token")
+        let thread = ChatThread(id: "story-thread", kind: .article, title: "Energy",
+            articleID: "article", articleTitle: "Energy", localDay: nil, lastMessagePreview: nil,
+            messageCount: 0, createdAt: nil, updatedAt: nil)
+        let model = TuneViewModel(authService: service) { id, request, token in
+            XCTAssertEqual(id, thread.id)
+            XCTAssertEqual(token, "abc")
+            return AsyncThrowingStream { continuation in
+                if request.content == "What happened?" {
+                    var answer = ChatTurn.optimisticAssistant(threadID: thread.id)
+                    answer.plainText = "Production rose."
+                    continuation.yield(.done(.init(message: answer)))
+                }
+                continuation.finish()
+            }
+        }
+        model.currentThread = thread
+        model.inputText = "What happened?"
+        await model.sendComposerMessage()
+        XCTAssertEqual(model.turns.map(\.plainText), ["What happened?", "Production rose."])
+        XCTAssertNil(model.readerProposal)
+        XCTAssertNil(model.errorMessage)
+
+        model.inputText = "What changed?"
+        await model.sendComposerMessage()
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertEqual(model.inputText, "What changed?")
+        XCTAssertEqual(model.turns.count, 2)
+        XCTAssertFalse(model.isStreaming)
+    }
+
     private func XCTAssertThrowsErrorAsync(
         _ expression: () async throws -> Void,
         file: StaticString = #filePath,
@@ -440,4 +507,18 @@ private final class AuthURLProtocolStub: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+
+private actor DelayedDeletion: AccountAPI {
+    private var continuation: CheckedContinuation<Void, Never>?
+    var waiting: Bool { continuation != nil }
+
+    func revokeSession(accessToken: String) async throws {}
+    func deleteAccount(accessToken: String) async throws {
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func confirm() {
+        continuation?.resume()
+        continuation = nil
+    }
 }

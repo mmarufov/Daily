@@ -149,7 +149,7 @@ final class OnboardingChatViewModel: ObservableObject {
             } catch ReaderClientError.unavailable {
                 // Explicit compatibility path; no fallback after a rejected canonical write.
             }
-            try await backendService.completeUserPreferences(
+            _ = try await backendService.completeUserPreferences(
                 accessToken: token,
                 history: historyPayload,
                 explicitContext: explicitContextPayload()

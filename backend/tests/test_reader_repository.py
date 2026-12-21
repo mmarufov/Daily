@@ -121,6 +121,8 @@ def test_reset_epoch_fences_old_work_and_is_idempotent():
         mutate_reader(conn, "u", command(context="stale"))
     assert any("DELETE FROM public.reading_events" in sql for sql in conn.sql)
     assert any("DELETE FROM public.interest_suggestions" in sql for sql in conn.sql)
+    for table in ("reader_topic_engagement", "reader_topic_exposure"):
+        assert sum(f"DELETE FROM public.{table}" in sql for sql in conn.sql) == 1
     # S10 A3: user_feedback_signals must be cleared on reset too, with the same
     # cast strategy as the other two tables now that it's not a special case.
     signal_deletes = [sql for sql in conn.sql if "DELETE FROM public.user_feedback_signals" in sql]

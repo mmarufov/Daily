@@ -71,6 +71,23 @@ final class DailyUITests: XCTestCase {
     }
 
     @MainActor
+    func testPreferencesCancelAndSaveDismissTheEditor() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preferences-ui-test"]
+        app.launch()
+        let settings = app.buttons["profile.preferences"]
+        for action in ["Cancel", "Save"] {
+            XCTAssertTrue(settings.waitForExistence(timeout: 8))
+            settings.tap()
+            let button = app.buttons[action]
+            XCTAssertTrue(button.waitForExistence(timeout: 8))
+            XCTAssertTrue(button.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+            button.tap()
+            XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+        }
+    }
+
+    @MainActor
     func testLaunchPerformance() throws {
         // This measures how long it takes to launch your application.
         measure(metrics: [XCTApplicationLaunchMetric()]) {
