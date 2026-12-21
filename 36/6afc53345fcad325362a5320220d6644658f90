@@ -1,0 +1,440 @@
+backend/tests/test_feed_service.py
+  s_e2be1cf3eb15b6::t_d7931120815e8e 748,754
+  s_e2be1cf3eb15b6::t_6f8534b98f8e55 741-747,749-753,755-778
+  s_e2be1cf3eb15b6::t_8e515222a4a328 390,477
+backend/tests/test_image_extraction.py
+  s_e2be1cf3eb15b6::t_16dc97458978ae 3
+Daily/Features/News/Views/ArticleDetailView.swift
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 26,148-152,214,379,390,486,488-489
+  s_e2be1cf3eb15b6::t_bb31e1315eb661 29,161-162,173,175,179-181,197-201,463-467,471-472
+  s_e2be1cf3eb15b6::t_726bcb181670f5 188
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 414
+  s_e2be1cf3eb15b6::t_71f1df4f7a13b3 34-35,78,81,108-111,114-121,189-191,495,497,499
+  s_e2be1cf3eb15b6::t_ff562680213933 8-12
+Daily/Features/MainTabView.swift
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 8,59,80-83
+DailyTests/PreferencesFeatureTests.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 414
+  s_e2be1cf3eb15b6::t_8e9d1e3d543d5b 1-279,281,283-293,296-376,378,380-400,402-412,440-509
+  s_e2be1cf3eb15b6::t_a5df6bceb12973 280,282,294-295,377,379,401,413,415-439
+DailyAPI/Sources/DailyAPI/DailyAPIClient.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 1-235
+backend/tests/test_event_endpoints.py
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 10-32,40
+web/lib/lab/owner.ts
+  s_e2be1cf3eb15b6::t_22368a13959991 20,46-47
+backend/tests/test_ranking_feedback.py
+  s_e2be1cf3eb15b6::t_9f665267483baa 54-55,311-312,317,324-325
+  s_e2be1cf3eb15b6::t_3dd926aff93911 344-361
+  s_e2be1cf3eb15b6::t_03292dceef43e2 362-371
+  s_e2be1cf3eb15b6::t_03ac6050183bce 15-19
+backend/app/security.py
+  s_e2be1cf3eb15b6::t_2dd2c7a1bbde1c 2-18,20
+  s_e2be1cf3eb15b6::t_c2d2b7a8a0fba9 1,19,21
+web/components/LabRunner.tsx
+  s_e2be1cf3eb15b6::t_d062ac054e912c 91,106,135,357
+  s_e2be1cf3eb15b6::t_faed052f05768b 5,67-72,104-105,143,148,152,173
+backend/tests/test_eval_runners.py
+  s_e2be1cf3eb15b6::t_b37b4842df3ae0 192-219,221-223
+  s_e2be1cf3eb15b6::t_a33d5a2370bbf3 220
+Daily/Features/News/Views/Components/SafariView.swift
+  s_e2be1cf3eb15b6::t_f9c37fda89013b 15
+web/tests/unit/lab-public-limits.test.ts
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 520-521
+  s_e2be1cf3eb15b6::t_4bc0d3e623e964 74-79,84,86,95,174-175,312-350,456-462,515-519
+web/next.config.ts
+  s_e2be1cf3eb15b6::t_22368a13959991 30,36
+web/components/Sieve.tsx
+  s_e2be1cf3eb15b6::t_d062ac054e912c 5
+  s_e2be1cf3eb15b6::t_82bc1839362562 38,63-79
+  s_e2be1cf3eb15b6::t_faed052f05768b 3,41-48,55-58,82-83,85,87-94,97-101,105,111,118,121,134,149,177,221,242
+  s_e2be1cf3eb15b6::t_a416542800a3ee 60-62,80-81
+Daily/Features/Tune/Views/Components/TuneComposer.swift
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 15,36,50,80
+DailyTests/DeliveryReaderLifecycleTests.swift
+  s_e2be1cf3eb15b6::t_71f1df4f7a13b3 33-38,41-43
+  s_e2be1cf3eb15b6::t_726bcb181670f5 39-40
+DailyAPI/Tests/DailyAPITests/MockTransport.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 1-122
+web/lib/home-evidence.ts
+  s_e2be1cf3eb15b6::t_d062ac054e912c 181,184-188
+Daily/Features/Preferences/PreferencesClient.swift
+  s_e2be1cf3eb15b6::t_a5df6bceb12973 26,57-58,87-91,119,216-217
+  s_e2be1cf3eb15b6::t_f9c37fda89013b 36
+  s_e2be1cf3eb15b6::t_ed42caa0bf6cac 1-25,27-35,37-56,59-86,92-118,120-215,218-359
+Daily/Theme/EditionPalette.swift
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 93-96,98-103
+backend/app/services/worker_runtime.py
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 1-43
+backend/tests/test_user_source_pipeline.py
+  s_e2be1cf3eb15b6::t_d621515872aa21 60-73
+backend/app/services/reader_worker.py
+  s_e2be1cf3eb15b6::t_a7cff7e8ef045a 162-165,176-177,180
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 22,273,302
+docs/README.md
+  s_e2be1cf3eb15b6::t_c2f25612387f5e 55
+web/scripts/export-artifacts.ts
+  s_e2be1cf3eb15b6::t_3da5d9c78ce7ec 718,720-727,739
+backend/tests/test_app_middleware.py
+  s_e2be1cf3eb15b6::t_f794675637344d 91-112
+  s_e2be1cf3eb15b6::t_5c4b224bfb346f 1-4,44-90
+web/.gitignore
+  s_e2be1cf3eb15b6::t_22368a13959991 15
+backend/app/services/chat_repository.py
+  s_e2be1cf3eb15b6::t_d5eb9cd1765aa5 6-7
+  s_e2be1cf3eb15b6::t_52ad8000d7a202 115-124
+DailyAPI/Sources/DailyAPI/BearerAuthMiddleware.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 1-24
+backend/app/services/source_discovery.py
+  s_e2be1cf3eb15b6::t_f8feb4630b65c1 697,763-773
+  s_e2be1cf3eb15b6::t_d5eb9cd1765aa5 774-792,794,904-905
+Daily/Features/Tune/ViewModels/TuneViewModel.swift
+  s_e2be1cf3eb15b6::t_71f1df4f7a13b3 27-34,39-41,47,50-53,58-59,63-64,68,72-73,78-79,83-86,94-95,102,105-107,112-114,116-117,120-124,126,130-131,134-142,144-146,152,154-159,164-168,191,222,231,236-237,256
+  s_e2be1cf3eb15b6::t_bac9e86d864986 6-10,26,219,221,225-230,232-235,239,241-249,252-255,257-259,266-267,297-298
+web/lib/lab/public-limits.ts
+  s_e2be1cf3eb15b6::t_ca70026e5a0eb5 107-110,119-120,138,185,194,244-261,288,300-303,307-308,310,312,314-315,339,348-350,353-354,362,392
+backend/app/services/understanding_worker.py
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 17,31,80
+backend/evals/runners.py
+  s_e2be1cf3eb15b6::t_881a2f2690a806 150,154,169,466-467
+  s_e2be1cf3eb15b6::t_1e7a1ecbd5a687 217-218
+web/tests/unit/lab-export-determinism.test.ts
+  s_e2be1cf3eb15b6::t_22368a13959991 1,104-108
+.gitignore
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 77-81
+backend/app/oauth.py
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 1-63
+web/app/lab/page.tsx
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 4,33,38-40
+web/eslint.config.mjs
+  s_e2be1cf3eb15b6::t_d1e36efca0970f 1-7,17
+  s_e2be1cf3eb15b6::t_22368a13959991 16
+  s_e2be1cf3eb15b6::t_5a304ebc83c9a8 8-15
+backend/tests/test_event_suppression_loop_postgres.py
+  s_e2be1cf3eb15b6::t_03292dceef43e2 362-363,366-418
+  s_e2be1cf3eb15b6::t_d7931120815e8e 436-441
+  s_e2be1cf3eb15b6::t_3dd926aff93911 347-361
+  s_e2be1cf3eb15b6::t_f24e30387afa4b 419-435
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 364-365
+web/lib/lab/public-run.ts
+  s_e2be1cf3eb15b6::t_22368a13959991 11,14-15,83,95,104-108
+backend/tests/test_assembly_repository.py
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 15-19,272
+backend/tests/test_main_loops_postgres.py
+  s_e2be1cf3eb15b6::t_6f8534b98f8e55 177-179,188-190
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 192-319
+  s_e2be1cf3eb15b6::t_0b98db63f2f633 175-176,180-187,191
+docs/architecture/systems.md
+  s_e2be1cf3eb15b6::t_e1ea5c47d08327 225-226,268-269,302-303,340-341,433-434
+backend/pytest.ini
+  s_e2be1cf3eb15b6::t_06461baa03c7da 1-2
+backend/tests/_app_stubs.py
+  s_e2be1cf3eb15b6::t_5c4b224bfb346f 1
+  s_e2be1cf3eb15b6::t_16dc97458978ae 6-11
+  s_e2be1cf3eb15b6::t_1e7a1ecbd5a687 66
+  s_e2be1cf3eb15b6::t_18a4c07e4be215 12
+web/package.json
+  s_e2be1cf3eb15b6::t_22368a13959991 6
+  s_e2be1cf3eb15b6::t_65f3d48ae3cc69 46-47
+web/tests/unit/lab-adversarial.test.ts
+  s_e2be1cf3eb15b6::t_82bc1839362562 139-141
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 2,8,22-23,26,29-31
+  s_e2be1cf3eb15b6::t_22368a13959991 56,147,162,178
+  s_e2be1cf3eb15b6::t_691f65e0506c04 129-138,142-145
+Daily/Features/Tune/Views/TuneView.swift
+  s_e2be1cf3eb15b6::t_71f1df4f7a13b3 54-62,65-77
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 23,27,90,98-99,110,181-208,210
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 52
+  s_e2be1cf3eb15b6::t_df60ffdbf3f145 53
+DailyAPI/Tests/DailyAPITests/PreferencesClientTests.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 1-259
+backend/app/services/openai_service.py
+  s_e2be1cf3eb15b6::t_881a2f2690a806 158,511,515-524,538-543,610-620,633-648
+  s_e2be1cf3eb15b6::t_1490859b586ac5 649
+backend/app/services/user_source_pipeline.py
+  s_e2be1cf3eb15b6::t_8dd23f97d420a8 15,305
+  s_e2be1cf3eb15b6::t_8e515222a4a328 309-312
+Daily/Features/Tune/Views/Components/ArticleContextHeader.swift
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 17,28
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 26
+backend/app/api_models.py
+  s_e2be1cf3eb15b6::t_2dd2c7a1bbde1c 1-62,64-81,83-92,94-107,109-331
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 63,82,93,108
+web/lib/lab/data.ts
+  s_e2be1cf3eb15b6::t_3da5d9c78ce7ec 4,16-17,43,45
+backend/tests/test_reader_integration.py
+  s_e2be1cf3eb15b6::t_9f665267483baa 208-210,220-221
+  s_e2be1cf3eb15b6::t_3dd926aff93911 155-156,158,236-238,248-253,257,389-426
+  s_e2be1cf3eb15b6::t_b014b4fbfd13bc 18-22
+web/app/api/lab/run/[runId]/route.ts
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 27-36,39,41,43-48,50,54,56,59-60,73,75-86,89-90
+backend/tests/test_account_lifecycle_postgres.py
+  s_e2be1cf3eb15b6::t_d5eb9cd1765aa5 716-750
+  s_e2be1cf3eb15b6::t_f4a5e2223afed5 751-797
+  s_e2be1cf3eb15b6::t_a816acb8669216 452-534
+  s_e2be1cf3eb15b6::t_f8feb4630b65c1 591-647
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 535-590
+  s_e2be1cf3eb15b6::t_33741a00611bbb 648-715
+Daily/Features/Preferences/PreferencesFeature.swift
+  s_e2be1cf3eb15b6::t_a5df6bceb12973 42,64,104-105,258-259,265,268-270,274-276,278-281,283,285-294,296-300,302,304-308,310-311,313-316,352-355
+  s_e2be1cf3eb15b6::t_f9c37fda89013b 374,390
+  s_e2be1cf3eb15b6::t_ed42caa0bf6cac 1-41,43-63,65-103,106-257,260-264,266-267,271-273,277,282,284,295,301,303,309,312,317-351,356-373,375-389,391-406
+DailyAPI/Sources/DailyAPI/DailyAPIError.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 1-87
+backend/tests/test_oauth.py
+  s_e2be1cf3eb15b6::t_ca70026e5a0eb5 1-78
+Daily/Features/News/ViewModels/ArticleReaderModel.swift
+  s_e2be1cf3eb15b6::t_726bcb181670f5 77,84,89,123
+  s_e2be1cf3eb15b6::t_71f1df4f7a13b3 82-83,85-87
+  s_e2be1cf3eb15b6::t_f3c37e1258adea 1,295-300
+web/app/api/lab/investigate/route.ts
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 17,19,26-30,44-49,51-52,54,56-58,60
+backend/tests/test_preferences.py
+  s_e2be1cf3eb15b6::t_16dc97458978ae 1,3-44
+Daily/Features/News/Views/Components/EditionHeader.swift
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 52
+DailyTests/ReadingEventTrackerTests.swift
+  s_e2be1cf3eb15b6::t_0dc92280c8953e 76-113
+backend/evals/metrics.py
+  s_e2be1cf3eb15b6::t_252843b59d3911 12,182-184,186,213-217
+Daily/Features/News/Views/ProfileView.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 8,12,15-21,41-51,53,58-63,65,110-111
+web/scripts/export-lab.ts
+  s_e2be1cf3eb15b6::t_22368a13959991 19
+.github/workflows/evidence-publish.yml
+  s_e2be1cf3eb15b6::t_e1ea5c47d08327 53,59
+Daily/Theme/AppTheme.swift
+  s_e2be1cf3eb15b6::t_f9c37fda89013b 334,338
+docs/notes/project-audit-2026-12-21.md
+  s_e2be1cf3eb15b6::t_e7c812f7ec2004 9-11,42,86
+  s_e2be1cf3eb15b6::t_a4438d947de44d 1-8,12-41,43-68,71-83,85
+  s_e2be1cf3eb15b6::t_ff403d737b6ecd 69-70
+  s_e2be1cf3eb15b6::t_3e3103c2c51785 84
+DailyTests/ChatV2ModelsTests.swift
+  s_e2be1cf3eb15b6::t_0dc92280c8953e 4
+  s_e2be1cf3eb15b6::t_72f4a54db02fe9 6-19
+Daily/Features/Chat/ViewModels/OnboardingChatViewModel.swift
+  s_e2be1cf3eb15b6::t_f9c37fda89013b 152
+web/tests/unit/artifact-integrity.test.ts
+  s_e2be1cf3eb15b6::t_6d0138b18a28f5 1-50
+backend/tests/test_feed_feedback_endpoint.py
+  s_e2be1cf3eb15b6::t_c05a1db1d37a61 11,31-33,39,61-63,163-174
+docs/stages/s4-implementation-plan.md
+  s_e2be1cf3eb15b6::t_e1ea5c47d08327 6
+backend/.dockerignore
+  s_e2be1cf3eb15b6::t_e1ea5c47d08327 22
+Daily/DailyApp.swift
+  s_e2be1cf3eb15b6::t_e47b0592b0c148 89,202-209
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 210-212
+  s_e2be1cf3eb15b6::t_9e3b0a006160b5 88
+Daily/Features/News/Views/NewsView.swift
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 234,263
+backend/app/services/event_worker.py
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 17,31,111
+backend/evals/README.md
+  s_e2be1cf3eb15b6::t_c2f25612387f5e 9,14-30,114-118,144
+backend/app/services/feedback_signals.py
+  s_e2be1cf3eb15b6::t_c05a1db1d37a61 96,105-106,109-129
+  s_e2be1cf3eb15b6::t_84ed836261d427 130
+backend/app/services/feed_service.py
+  s_e2be1cf3eb15b6::t_8e515222a4a328 148-149,212-214,248-251,521,523,537,1131-1132,1235,1484,1489-1498,1505-1506,1513-1514,1516-1552,1555,1557-1558,1563-1565,1581-1618,1620-1628
+  s_e2be1cf3eb15b6::t_8dd23f97d420a8 191,1485,1499-1504
+  s_e2be1cf3eb15b6::t_1c2c32f970f53d 193,1486-1488
+backend/tests/test_event_worker.py
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 20-21,245-252,264,266,306-307,309
+Daily/Features/News/ViewModels/NewsViewModel.swift
+  s_e2be1cf3eb15b6::t_726bcb181670f5 163-171,177,190-191,202-205
+  s_e2be1cf3eb15b6::t_b40240af6030f9 31
+Daily/Features/Preferences/PreferencesView.swift
+  s_e2be1cf3eb15b6::t_ed42caa0bf6cac 1-23,31-40,42-495
+  s_e2be1cf3eb15b6::t_a5df6bceb12973 24-30,41
+web/tests/unit/lab-routes.test.ts
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 1-95
+DailyAPI/Package.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 1-51
+backend/evals/run.py
+  s_e2be1cf3eb15b6::t_881a2f2690a806 121
+  s_e2be1cf3eb15b6::t_7cbad0c44a04b7 43-53,70
+.github/CONTRIBUTING.md
+  s_e2be1cf3eb15b6::t_c2f25612387f5e 27-28,30-32,35-37,44,52-54
+  s_e2be1cf3eb15b6::t_e7c812f7ec2004 38
+web/README.md
+  s_e2be1cf3eb15b6::t_3e3103c2c51785 147-163,212,217-219,224-227,236,241
+  s_e2be1cf3eb15b6::t_e7c812f7ec2004 238-239
+DailyUITests/DailyUITests.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 74-89
+  s_e2be1cf3eb15b6::t_2c2affdd464105 73
+web/lib/lab/investigator.ts
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 305-306
+Daily/Features/Tune/Models/ChatV2Models.swift
+  s_e2be1cf3eb15b6::t_e47b0592b0c148 290,309
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 435-443
+  s_e2be1cf3eb15b6::t_646b988ac0ec27 429-434
+README.md
+  s_e2be1cf3eb15b6::t_3e3103c2c51785 121-122,173,180-187,223,226-227,238
+  s_e2be1cf3eb15b6::t_c2f25612387f5e 208,212,214
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 209-211,213
+  s_e2be1cf3eb15b6::t_e7c812f7ec2004 53,224-225
+backend/tests/test_eval_gate.py
+  s_e2be1cf3eb15b6::t_7cbad0c44a04b7 91-93,95-98,100-105
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 189-190
+  s_e2be1cf3eb15b6::t_252843b59d3911 8-9,53,83-90,94,99,106,156,160-161,178-188
+web/lib/artifact.ts
+  s_e2be1cf3eb15b6::t_3da5d9c78ce7ec 224,234-235,246-250
+backend/app/services/source_quality.py
+  s_e2be1cf3eb15b6::t_8e515222a4a328 1,4-5,10,12-14,17-31,33-50
+Daily/Features/News/Views/Components/WhyThisStorySheet.swift
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 21-22,53,55,57,59,61,66
+  s_e2be1cf3eb15b6::t_0dc92280c8953e 15,34-41,43-49,51-52,54,56,58,60,62-65,67,69-70,73
+backend/app/main.py
+  s_e2be1cf3eb15b6::t_9f665267483baa 2916,2919-2920,3034-3042
+  s_e2be1cf3eb15b6::t_f8feb4630b65c1 1593,1696-1697,1794,2230-2242,2246-2248,2250-2259,2261-2262,2265,2267-2269,2272-2275,2282,2290-2291,2295-2296,2298-2303,2322,2324,2381-2383,2405-2406,2442,2499-2502,2504-2506,2509-2521,2523-2530,2532-2544,3167-3168,3185,3200-3201,3208,3345,3348-3395,3407-3409
+  s_e2be1cf3eb15b6::t_c05a1db1d37a61 1607,1643,1704-1710,2034,2991-3003,3009-3022,3027-3028,3031,3033,3043-3056,3058-3059,3061-3068,3181
+  s_e2be1cf3eb15b6::t_f794675637344d 3199
+  s_e2be1cf3eb15b6::t_d5eb9cd1765aa5 3216-3227,3276,3278-3280,3295-3299,3309
+  s_e2be1cf3eb15b6::t_c2d2b7a8a0fba9 8-11,43-54,588-594,596-604,610-620,629-630,646-664,667-672,679,681,688,691,699-703,706,709,712,721,725-747,1800-1801,1803,1816,1873-1883,1889,1891,1905-1907,1910-1932,1939-1951,2038
+  s_e2be1cf3eb15b6::t_d4424de6682703 4,748-749,1590-1592,1594-1606,1608-1609,1612-1618,1620,1625-1626,1629,1631,1636-1639,1641,1644-1661,1663,1669,1675,1716,1958,2032-2033,2035-2037,2039-2052,2067,2071,2073-2080,2126,2141,2143,2179-2184,2186,2205-2210,2212-2214,2216,2218-2220,2222-2224,2229,2648-2658,2660-2661,2667-2675,2797,3160,3173-3180,3182-3184
+backend/tests/test_retrieval_runtime.py
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 16-30,508,585
+docs/notes/plan.md
+  s_e2be1cf3eb15b6::t_e1ea5c47d08327 4
+  s_e2be1cf3eb15b6::t_87f6ba42c61e5a 1-3,11,13
+  s_e2be1cf3eb15b6::t_c2f25612387f5e 5-9
+  s_e2be1cf3eb15b6::t_ff403d737b6ecd 10,12
+web/app/lab/[run]/page.tsx
+  s_e2be1cf3eb15b6::t_3da5d9c78ce7ec 36
+DailyAPI/Sources/DailyAPI/openapi-generator-config.yaml
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 1-23
+web/app/api/lab/run/route.ts
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 25
+Daily/Features/Tune/Views/Components/DiffToast.swift
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 18-19,62
+DailyTests/ReaderProfileTests.swift
+  s_e2be1cf3eb15b6::t_0dc92280c8953e 4
+Daily/Services/Authentication/GoogleSignInHelper.swift
+  s_e2be1cf3eb15b6::t_f9c37fda89013b 18-21
+backend/tests/test_assembly_postgres.py
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 88-92
+Daily/Services/ReadingEventTracker.swift
+  s_e2be1cf3eb15b6::t_bb31e1315eb661 141-181
+backend/.env.example
+  s_e2be1cf3eb15b6::t_e1ea5c47d08327 5-9,11
+  s_e2be1cf3eb15b6::t_881a2f2690a806 13-14
+backend/app/services/keyed_scoring.py
+  s_e2be1cf3eb15b6::t_881a2f2690a806 1-65
+Daily/Features/News/Views/SearchView.swift
+  s_e2be1cf3eb15b6::t_bb31e1315eb661 80-81,91-95,97-99,102-103,105,113-114
+backend/requirements.txt
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 3
+Daily/Services/Authentication/AuthService.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 30,36-37,62,65,140,142-143,334-341
+scripts/setup.sh
+  s_e2be1cf3eb15b6::t_e1ea5c47d08327 4-12,14-18,22-24,26,29-32,34-39,41-42
+Daily/Features/Tune/Views/Components/LiveFeedPeek.swift
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 31
+DailyAPI/Sources/DailyAPI/openapi.json
+  s_e2be1cf3eb15b6::t_268e0cbaea6260 504,604,658,685
+  s_e2be1cf3eb15b6::t_2dd2c7a1bbde1c 1-503,505-603,605-657,659-684,686-2725
+backend/tests/test_ranking_integration.py
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 12-26,132,216,227,236
+backend/tests/test_delivery_contract.py
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 167
+web/lib/lab/agent.ts
+  s_e2be1cf3eb15b6::t_5020e2ba84d391 422,489
+backend/app/services/reader_integration.py
+  s_e2be1cf3eb15b6::t_8518805d18d737 98-99,119-120,130,144-145,162-163
+backend/evals/llm_cache.py
+  s_e2be1cf3eb15b6::t_7cbad0c44a04b7 22,198-206
+  s_e2be1cf3eb15b6::t_1b3b892d2f59a9 207
+web/lib/lab/artifact.ts
+  s_e2be1cf3eb15b6::t_3da5d9c78ce7ec 343-344,374-378
+Daily/Features/News/Views/Components/StoryRow.swift
+  s_e2be1cf3eb15b6::t_c298d5f7e28318 109
+.github/workflows/backend-tests.yml
+  s_e2be1cf3eb15b6::t_e1ea5c47d08327 244-245,249,251-259,261
+web/scripts/export-demo.ts
+  s_e2be1cf3eb15b6::t_3da5d9c78ce7ec 155-163,165
+backend/app/services/reader_repository.py
+  s_e2be1cf3eb15b6::t_8518805d18d737 144-156,177-179,204
+backend/evals/fake_db.py
+  s_e2be1cf3eb15b6::t_8e515222a4a328 15,62-65,97-99,175-178
+.github/workflows/evidence-artifacts.yml
+  s_e2be1cf3eb15b6::t_e1ea5c47d08327 55-56,76
+  s_e2be1cf3eb15b6::t_16dc97458978ae 63-64
+Daily/Services/BackendService.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 8,94-102,108-109,111-118,121-142,144-157,159-163,489-490,493-500,503,508,789-801,804-806,809-811,1022-1023,1053-1054,1067-1068
+Daily/Features/Preferences/PreferencesDraft.swift
+  s_e2be1cf3eb15b6::t_f9c37fda89013b 1-231
+.vercelignore
+  s_e2be1cf3eb15b6::t_e1ea5c47d08327 5,15-17
+DailyAPI/Tests/DailyAPITests/FeedClientTests.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 1-231
+web/lib/lab/orchestration.ts
+  s_e2be1cf3eb15b6::t_22368a13959991 413
+  s_e2be1cf3eb15b6::t_82bc1839362562 219
+  s_e2be1cf3eb15b6::t_0b161dfcd32496 209-218,237,245,444
+backend/tests/test_keyed_scoring.py
+  s_e2be1cf3eb15b6::t_e4cd603f50c1a8 1-67,69-95
+  s_e2be1cf3eb15b6::t_1e7a1ecbd5a687 68
+backend/tests/test_openapi_contract.py
+  s_e2be1cf3eb15b6::t_16dc97458978ae 1-431
+backend/scripts/export_openapi.py
+  s_e2be1cf3eb15b6::t_16dc97458978ae 142
+  s_e2be1cf3eb15b6::t_2dd2c7a1bbde1c 1-141,143-173
+backend/tests/test_reader_repository.py
+  s_e2be1cf3eb15b6::t_3dd926aff93911 124-125
+web/lib/data.ts
+  s_e2be1cf3eb15b6::t_3da5d9c78ce7ec 17,20-21,51,54-60,70,93,121,123,127,133
+web/lib/export-integrity.ts
+  s_e2be1cf3eb15b6::t_3da5d9c78ce7ec 1-20
+DailyTests/DeliveryCoordinatorTests.swift
+  s_e2be1cf3eb15b6::t_8e9d1e3d543d5b 2,54-67
+  s_e2be1cf3eb15b6::t_726bcb181670f5 68-93
+DailyTests/AuthServiceTests.swift
+  s_e2be1cf3eb15b6::t_a07b5abe0fe4a1 524
+  s_e2be1cf3eb15b6::t_8e9d1e3d543d5b 300-366,511-523
+backend/app/services/reader_feedback.py
+  s_e2be1cf3eb15b6::t_9f665267483baa 313-316
+  s_e2be1cf3eb15b6::t_6f57fa857c649e 122-123,125-126,132-133,264,434
+  s_e2be1cf3eb15b6::t_8518805d18d737 127-128,200-201,204-211,256-258,260-263,265-282,296-300,306-308,317,323-324,334-344,376-382,384-392,402-412,417,422,424-429,445-455,460,464,466-471
+  s_e2be1cf3eb15b6::t_81d5b04da5fa24 364-375
+  s_e2be1cf3eb15b6::t_8d349fae587080 353-359,363
+Daily.xcodeproj/project.pbxproj
+  s_e2be1cf3eb15b6::t_a70d527b5bd105 10-38,102-116,126-139,201-215,241-254,316-328,719-725,727-822,834-976
+Daily.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+  s_e2be1cf3eb15b6::t_6dc852446dfe47 2,22-30,67-75,84-272
+DailyAPI/Package.resolved
+  s_e2be1cf3eb15b6::t_5a7f6fda307d6b 1-96
+web/app/layout.tsx
+  s_e2be1cf3eb15b6::t_0e7c72f32ca856 50
+web/app/page.tsx
+  s_e2be1cf3eb15b6::t_2b0d981d5c529b 47
+web/components/EditionPreview.tsx
+  s_e2be1cf3eb15b6::t_4b332410acec77 8
+web/components/RecordedRunTimeline.tsx
+  s_e2be1cf3eb15b6::t_5fe36b62805c7b 1,23
+web/lib/hero-contrast.ts
+  s_e2be1cf3eb15b6::t_afe8c79f5db13c 37
+web/lib/lab/sandbox.ts
+  s_e2be1cf3eb15b6::t_84a51a0468960e 116-129,182,192-193
+web/package-lock.json
+  s_e2be1cf3eb15b6::t_f25607eb3848ad 25-26,33,229-498,588-599,610-620,1037-1041,1043-1045,1047-1053,1056-1060,1063,1066,1069-1083,1085-1089,1091-1112,1114-1125,1127-1128,1131-1135,1138,1141-1162,1165,1168-1176,1179-1395,2260-2281,2361-2403,2544-2591,3023-3029,3722-3732,3764-3777,3814-3819,3821-3828,3831-3840,3843-3847,3850-3854,3857,3860-3865,3868-3872,3875-3881,3883-3887,3890-3895,3897-3898,3901-3905,3908-3913,3915,3917-3919,3921-3922,3925-3930,3932-3936,3939-3940,3942-3947,3950-3955,3957-3961,3964-3968,3971-3979,3982-3989,3992,3996,4002-4006,4015,4019,4031-4035,4037-4042,4044-4052,4055-4060,4062-4070,4073-4077,4080-4081,4083,4086-4093,4095-4711,4719-5535,5538,5541-5544,5546,5548-5587,5590-5600,5602-5617,5619-5620,5623-5626,5628,5630-5639,5642-5645,5647-5650,5652,5655-5660,5662-5667,5670-5675,5677-5686,5689-5705,5707,5709-5711,5714,5717-5722,5724-5727,5729-5733,5736-5739,5741,5743-5744,5747,5750,5753-5769,5771,5773-5779,5782,5785-5788,5790-5796,5798,5801,5804-5807,5809,5811,5814,5817-5820,5822-5827,5830-5855,5858-5860,5862-5863,5865-5866,5869-5884,5886-5893,5895-5898,5900-5901,5904-5907,5910-5914,5916,5919-5922,5924-5929,5931,5934-5940,5943-5954,5956-5965,5967-5968,5970-5971,5973-5974,5977-5982,5984-5991,5993-5994,5996-5997,6000-6012,6015-6018,6021-6026,6028-6040,6043-6048,6050-6059,6062-6067,6069-6078,6081-6096,6098-6103,6105-6127,6130-6150,6153-6159,6162-6166,6168,6171-6182,6184-6190,6193-6200,6203-6207,6209-6210,6213-6216,6219,6222,6227-6231,6233-6236,6239,6242,6247-6264,6266,6268-6274,6277,6280-6283,6287-6288,6291,6294,6297-6300,6304-6306,6309-6312,6315-6318,6322-6328,6330,6333,6339-6342,6346,6352-6355,6359,6362-6365,6369,6375-6378,6382,6388-6392,6394-6396,6398-6401,6404,6406-6407,6411,6414,6420,6433,6446-6449,6453,6459-6462,6464-6474,6479-6480,6483-6486,6489,6491-6493,6496-6500,6502-6505,6508-6515,6518,6521,6524-6527,6530,6533,6536-6540,6542-6545,6548-6550,6553,6556,6559-6563,6565,6571-6574,6577,6580-6583,6586-6589,6592-6594,6597,6600,6603-6606,6608-6619,6621-6622,6625-6643,6646-6653,6656,6659-6676,6680-6688,6690,6693,6696-6699,6702,6711-6714,6718,6724-6727,6730,6733-6736,6739-6750,6752-6753,6755-6758,6761-6774,6778-6784,6787,6790-6793,6795,6797-6798,6801,6803-6804,6807-6812,6814,6816-6817,6820-6824,6827-6830,6833,6836,6839-6842,6844-6847,6849,6852-6855,6858-6859,6862,6865,6868-6871,6875,6878-6881,6884,6886-6887,6890-6893,6896-6897,6900-6901,6904-6905,6908-6954,6956-6961,6963-6969,6972-6975,6978-6981,6984-6993,6996,7002-7005,7008,7014-7017,7020,7023,7026,7029-7032,7035,7041-7079,7082,7085-7110,7114,7117-7118,7121-7133,7143-7171,7174-7176,7179,7182-7200,7203-7205,7208,7211,7214-7218,7220-7224,7226,7229,7232-7242,7244,7247,7250-7253,7256-7257,7260-7263,7266,7269,7271-7274,7277-7280,7282-7285,7287,7290,7293-7297,7300-7303,7306-7307,7316-7319,7322,7325,7328-7331,7333,7335,7341-7351,7353,7356,7359-7362,7365,7371-7375,7378-7380,7383,7386,7389-7393,7395-7398,7400-7401,7404-7415,7417,7420-7431,7433,7436,7439-7443,7445,7448,7451-7454,7456-7460,7462,7465-7468,7471,7473-7474,7477-7493,7495,7498-7514,7517,7520-7524,7527-7528,7531,7534-7537,7546-7556,7559-7567,7569-7612,7616-7618,7621-7625,7628-7631,7640-7643,7646-7680,7682-7683,7686-7691,7693-7696,7699,7701-7702,7705-7709,7711-7718,7721-7724,7727-7729,7731,7734-7738,7740-7747,7749,7752,7755-7759,7761-7762,7765,7767-7793,7796-7800,7802-7803,7806-7815,7824-7829,7831-7869,7871,7874-7882,7885-7889,7892-7900,7902-7904,7906-7909,7912-7916,7919,7925-7929,7932-7934,7937-7941,7943-7944,7947-7961,7963-7979,7982-7986,7988-7990,7992,7994-7997,8000-8004,8006-8007,8010-8014,8016-8036,8038,8040-8041,8044-8048,8050-8052,8055-8059,8061-8062,8065-8070,8072,8075,8078-8081,8083-8085,8088-8092,8095-8109,8112,8114-8115,8118-8122,8125-8143,8146,8149-8153,8156-8173,8176,8178-8179,8182-8186,8188-8194,8198-8199,8202-8206,8209-8210,8213-8220,8222-8223,8226-8234,8236-8245,8247-8250,8253-8257,8260-8263,8266-8275,8277-8286,8288,8291,8294-8298,8301-8302,8305-8308,8311-8315,8317-8318,8321-8326,8328,8331-8334,8337-8345,8347,8350-8353,8357,8360-8363,8366-8370,8372-8374,8376,8382-8386,8389,8392-8396,8398-8400,8402,8405-8408,8411-8423,8425-8427,8430-8433,8436-8443,8446,8449-8460,8462-8467,8469,8481-8490,8640-8646,8653-8696,8704-8713,8747-8759,8829-8841,8897-8943,8998-9044,9047-9051,9057-9061,9064-9074,9147-9164,9187-9199,9206-9235,9294-9306,9316-9344,9357-9372,9385-9401,9498-9524,9550-9712,9714-9718,9720-9723,9726-9730,9732-9735,9737-9740,9758-9799,9809-9841,9887-9912,9920-9946,9963-10010,10023-10073,10086-10131,10144-10150,10167-10184,10220-10269,10276-10289,10320-10335,10371-10404,10725-10731,10760-10772,10872-10908,10984-10993,11056-11078,11189-11217,11233-11242,11268-11277,11290-11389,11464-11481,11537-11555,11625-11637,11678-11684,11788-11797,11824-11834,11853-11864,11882-11891,11908-11928,12001-12007,12028-12095,12103-12112,12191-12201,12265-12288,12299-12353,12488-12536,12754-12760,12796-12809,12841-12952,12955-12958,12988-12997,13018-13030,13144-13156,13313-13325,13354-13392,13903-13915,13959-14035,14049-14072,14114-14132,14218-14255,14272-14312,14830-14918,14948-14957,15087-15093,15140-15152
+web/tests/e2e/fixtures.ts
+  s_e2be1cf3eb15b6::t_86f34fddf5b7ce 13,27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "366afc53345fcad325362a5320220d6644658f90",
+  "prompts": {},
+  "sessions": {
+    "s_e2be1cf3eb15b6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29587-4257-7fd0-9590-ababba8369f7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Muhammadjon Marufov <marufov254@gmail.com>"
+    }
+  }
+}
