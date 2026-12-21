@@ -44,7 +44,7 @@ export default async function HomePage() {
 
       <div className="frame home-story-footer">
         <nav className="home-evidence-links" aria-label="More recorded evidence">
-          <Link id="pipeline" href={explorerHref({ run: HOME_RUN_ID, view: 'funnel' }, { persona: 'ray' })} className="text-link">Inside Daily's pipeline <span aria-hidden="true">↗</span></Link>
+          <Link id="pipeline" href={explorerHref({ run: HOME_RUN_ID, view: 'funnel' }, { persona: 'ray' })} className="text-link">Inside Daily&apos;s pipeline <span aria-hidden="true">↗</span></Link>
           <Link id="retrieval" href={explorerHref({ run: HOME_RUN_ID, view: 'stories' }, { outcome: 'lost-before-scorer' })} className="text-link">Inspect retrieval losses <span aria-hidden="true">↗</span></Link>
         </nav>
         <div className="home-story-closing">

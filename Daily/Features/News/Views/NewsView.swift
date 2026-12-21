@@ -231,7 +231,7 @@ private extension NewsView {
 
             // For You — uniform story rows, hairline-separated
             if articles.count > 1 {
-                sepiaHairline
+                EditionDivider()
                     .padding(.horizontal, AppSpacing.lg)
                     .padding(.vertical, AppSpacing.lg)
 
@@ -260,7 +260,7 @@ private extension NewsView {
                             ReadingEventTracker.shared.logImpression(article: article)
                         }
 
-                        sepiaHairline
+                        EditionDivider()
                             .padding(.horizontal, AppSpacing.lg)
                     }
             }
@@ -273,12 +273,6 @@ private extension NewsView {
 
     func impressionIdentity(_ article: NewsArticle) -> String {
         "\(article.feedRequestID ?? "unattributed")|\(article.id)"
-    }
-
-    var sepiaHairline: some View {
-        Rectangle()
-            .fill(EditionPalette.sepia)
-            .frame(height: EditionPalette.hairlineWidth)
     }
 
     func feedbackReason(for article: NewsArticle) -> String {

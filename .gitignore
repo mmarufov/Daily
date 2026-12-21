@@ -74,3 +74,8 @@ node_modules/
 # JavaScript when it has 78 bytes of first-party JS outside that folder.
 .next/
 .swc/
+
+# SwiftPM build products for the DailyAPI package. The generated client lives
+# here and is deliberately not committed: the build plugin regenerates it from
+# openapi.json every build, which is what makes schema drift a compile error.
+.build/

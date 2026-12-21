@@ -52,6 +52,7 @@ decision is usually more useful later than the decision itself.
 
 | Document | Scope |
 |---|---|
+| [December project audit](notes/project-audit-2026-12-21.md) | Working tree changes, verification, feed quality and release checks |
 | [`notes/plan.md`](notes/plan.md) | The active plan and its checklist |
 | [`notes/lessons.md`](notes/lessons.md) | Mistakes worth not repeating, and the rule each one produced |
 | [`notes/session-summary-2026-09-02.md`](notes/session-summary-2026-09-02.md) | What S0 and S1 Phase 0 delivered |

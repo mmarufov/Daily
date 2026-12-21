@@ -33,7 +33,7 @@ async function resolve(segment: string) {
   const file = bySlug?.file ?? `${segment}.json`
   const entry = manifest.entries.find((e) => e.file === file)
   if (entry === undefined) return null
-  const run = await loadLabRun(file)
+  const run = await loadLabRun(entry)
   return run === null ? null : { run, entry, manifest }
 }
 

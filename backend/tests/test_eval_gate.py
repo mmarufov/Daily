@@ -5,13 +5,8 @@ every frozen snapshot, entirely from
 the committed LLM cache (no API key, no spend), and fails if quality regressed
 against the committed baseline or crossed a hard floor.
 
-Two tiers:
-  * always enforced — junk stays out, world-critical events arrive, nothing got
-    worse than the baseline by more than the tolerance, and the run stayed
-    offline (a cache miss means someone changed a prompt without re-warming).
-  * EVAL_GATE_STRICT=1 — the absolute targets from
-    docs/architecture/filtering-architecture-plan.md §9. Production does not meet them yet;
-    that gap is what S6/S7 exist to close, and the scorecard reports it every run.
+Default checks cover baseline regressions, call ceilings and offline execution.
+EVAL_GATE_STRICT=1 also applies absolute quality targets to the historical runs.
 
 The historical prototype fixtures used reader-dependent event discovery. They
 cannot certify S4 or the corrected default `proto` protocol. New canonical
@@ -55,7 +50,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ["EVAL_OFFLINE"] = "1"
 
-from evals.snapshot import list_snapshots  # noqa: E402
+from evals.snapshot import list_snapshots, verify_snapshot  # noqa: E402
 
 RESULTS = Path(__file__).resolve().parent.parent / "evals" / "results"
 BASELINES = {"prod-llm": RESULTS / "baseline-prod-llm.json",
@@ -83,8 +78,31 @@ def _run(runner_key: str, snapshot: str) -> dict:
     return _CACHE[key]
 
 
-@unittest.skipUnless(list_snapshots(), "no frozen snapshots")
 class TestEvalGate(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        names = [entry["name"] for entry in list_snapshots()]
+        if not names or len(names) != len(set(names)):
+            raise AssertionError("Expected unique frozen snapshots")
+        for name in names:
+            if not verify_snapshot(name):
+                raise AssertionError(f"Snapshot content changed: {name}")
+        from evals.label import load_label_rows, load_needles, labels_dir
+        from evals.personas import load_personas
+        readers = set(load_personas())
+        for path in BASELINES.values():
+            baseline = json.loads(path.read_text())
+            if not readers or readers != set(baseline["per_persona"]):
+                raise AssertionError(f"Reader coverage differs from {path}")
+            if set(names) != set(baseline["snapshot_baselines"]):
+                raise AssertionError(f"Snapshot coverage differs from {path}")
+        for name in names:
+            if not (labels_dir(name) / "events.json").is_file():
+                raise AssertionError(f"Missing event labels for {name}")
+            for reader in readers:
+                if not load_label_rows(name, reader) or not load_needles(name, reader):
+                    raise AssertionError(f"Missing labels or needles for {reader} on {name}")
 
     def _for_each(self):
         for runner_key in RUNNERS:
@@ -135,21 +153,12 @@ class TestEvalGate(unittest.TestCase):
 
     def test_no_regression_against_baseline(self):
         for runner_key, snap, doc in self._for_each():
-            base_path = BASELINES[runner_key]
-            if not base_path.exists():
-                self.skipTest(f"no baseline at {base_path}")
-            base = json.loads(base_path.read_text())
-            snapshot_baselines = base.get("snapshot_baselines") or {}
-            if snap in snapshot_baselines:
-                b = snapshot_baselines[snap]
-            elif base.get("snapshot") == snap:
-                b = base["summary"]
-            else:
-                continue
+            b = json.loads(BASELINES[runner_key].read_text())["snapshot_baselines"][snap]
             from evals.metrics import GATED_METRICS, regression
             s = doc["summary"]
             for key, higher_is_better in GATED_METRICS:
-                if b.get(key) is None:
+                self.assertIn(key, b)
+                if b[key] is None:
                     continue
                 with self.subTest(runner=runner_key, snapshot=snap, metric=key):
                     self.assertIsNone(regression(key, higher_is_better, b.get(key), s.get(key), TOLERANCE))
@@ -164,6 +173,19 @@ class TestEvalGate(unittest.TestCase):
                     self.assertGreaterEqual(s[key], target)
             with self.subTest(runner=runner_key, snapshot=snap, metric="calls"):
                 self.assertLessEqual(s["calls_max_per_persona"], 1)
+
+
+def test_incomplete_or_nonfinite_evidence_fails_closed():
+    from evals.metrics import offline_violations, regression
+    for key in ("offline_misses_total", "cache_misses_total"):
+        counts = {"offline_misses_total": 0, "cache_misses_total": 0}
+        del counts[key]
+        assert offline_violations(counts)
+        for bad in (None, False, "", 0.0):
+            assert offline_violations({**counts, key: bad})
+    for bad in (float("nan"), float("inf"), True, "0.8"):
+        assert regression("recall", True, 0.5, bad, 0.05)
+        assert regression("recall", True, bad, 0.5, 0.05)
 
 
 if __name__ == "__main__":

@@ -90,7 +90,15 @@ enum EditionPalette {
         light: UIColor(hex: 0x6E8B5F),
         dark: UIColor(hex: 0x88A57A)
     )
+}
 
-    /// 1px hairline rendered at the device's pixel scale (DESIGN.md "Spacing & Radius").
-    static var hairlineWidth: CGFloat { 1.0 / UIScreen.main.scale }
+struct EditionDivider: View {
+    @Environment(\.pixelLength) private var pixelLength
+
+    var body: some View {
+        Rectangle()
+            .fill(EditionPalette.sepia)
+            .frame(height: pixelLength)
+            .accessibilityHidden(true)
+    }
 }

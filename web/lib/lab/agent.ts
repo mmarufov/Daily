@@ -215,7 +215,6 @@ export function capForModel<T>(
  * read by a person and diffed by a reviewer.
  */
 function plain(text: string): string {
-  // eslint-disable-next-line no-control-regex
   return text.replace(/\u001b\[[0-9;]*m/g, '')
 }
 
@@ -420,7 +419,7 @@ export async function investigate(
           path: input.path,
           hypothesis: input.hypothesis,
           evidence: input.evidence,
-          content_bytes: input.content.length,
+          content_bytes: Buffer.byteLength(input.content),
         })
         if (proposal !== null) {
           const result = { accepted: false, reason: 'one proposal per investigation; you have used it' }
@@ -487,7 +486,7 @@ export async function investigate(
   const describeCall = (input: unknown): string => {
     if (input !== null && typeof input === 'object' && 'content' in input) {
       const { content, ...rest } = input as { content: unknown }
-      return truncate({ ...rest, content_bytes: typeof content === 'string' ? content.length : null })
+      return truncate({ ...rest, content_bytes: typeof content === 'string' ? Buffer.byteLength(content) : null })
     }
     return truncate(input ?? null)
   }

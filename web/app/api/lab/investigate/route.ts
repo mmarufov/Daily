@@ -14,13 +14,19 @@
  */
 
 import { start } from 'workflow/api'
+import { z } from 'zod'
 
-import { readiness } from '@/lib/lab/investigator'
+import { readiness, RequestEvaluationInput, resolveInvestigationBudget } from '@/lib/lab/investigator'
 import { investigationWorkflow } from '@/lib/lab/orchestration'
 import { authoriseOwner } from '@/lib/lab/owner'
 import { specHash } from '@/lib/lab/spec'
 
 export const runtime = 'nodejs'
+
+const InvestigationRequest = z.strictObject({
+  candidate_id: RequestEvaluationInput.shape.candidate_id.default('agent-001'),
+  suspend_seconds: z.number().int().min(0).max(300).default(0),
+})
 
 export async function POST(request: Request): Promise<Response> {
   const auth = authoriseOwner(request)
@@ -35,25 +41,23 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: ready.reason, needs: ready.needs }, { status: 503 })
   }
 
-  let body: unknown = {}
-  try {
-    body = (await request.json()) as unknown
-  } catch {
-    // An empty body is fine: every field has a default.
-  }
-  const { candidate_id: candidateId, suspend_seconds: suspendSeconds } = (body ?? {}) as {
-    candidate_id?: unknown
-    suspend_seconds?: unknown
+  const config = resolveInvestigationBudget(process.env)
+  if (!config.ok) {
+    return Response.json({ error: 'invalid-budget', needs: config.needs }, { status: 503 })
   }
 
-  const id =
-    typeof candidateId === 'string' && /^agent-[a-z0-9-]{1,40}$/.test(candidateId)
-      ? candidateId
-      : 'agent-001'
-  const suspend =
-    typeof suspendSeconds === 'number' && Number.isFinite(suspendSeconds)
-      ? Math.max(0, Math.min(300, Math.trunc(suspendSeconds)))
-      : 0
+  let body: unknown
+  try {
+    const text = await request.text()
+    body = text.trim() === '' ? {} : JSON.parse(text)
+  } catch {
+    return Response.json({ error: 'The request body must be JSON.' }, { status: 400 })
+  }
+  const parsed = InvestigationRequest.safeParse(body)
+  if (!parsed.success) {
+    return Response.json({ error: 'Invalid investigation request.', issues: parsed.error.issues }, { status: 400 })
+  }
+  const { candidate_id: id, suspend_seconds: suspend } = parsed.data
 
   // The suite is not passed in: every workflow argument is journalled, and
   // `observed.json` alone is 1.8 MB. The steps load it from the staged copy

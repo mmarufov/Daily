@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -58,6 +59,10 @@ class SnapshotCursor:
         self.conn.store["executed"].append((q[:120], params))
         self._rows = self.conn.dispatch(q, params)
 
+    def executemany(self, query, params):
+        for row in params:
+            self.execute(query, row)
+
     def fetchone(self):
         return self._rows[0] if self._rows else None
 
@@ -88,6 +93,9 @@ class SnapshotConn:
         # most important one: nothing could previously prove learning works.
         self.feedback_signals: dict[tuple[str, str, str], dict] = {}
         self.suppressed_article_ids: set[str] = set()
+
+    def transaction(self):
+        return nullcontext()
 
     def cursor(self) -> SnapshotCursor:
         return SnapshotCursor(self)
@@ -164,6 +172,10 @@ class SnapshotConn:
 
     # -- dispatch ------------------------------------------------------------------
     def dispatch(self, q: str, params: Any) -> list[dict]:
+        if q.startswith("SELECT id FROM public.users") and "FOR UPDATE" in q:
+            return [{"id": params[0]}]
+        if q.startswith("SELECT DISTINCT asl.article_id FROM public.article_source_links"):
+            return [{"article_id": aid} for aid in params[1] if str(aid) not in self.suppressed_article_ids]
         if "SELECT behavior_cache FROM public.user_preferences" in q:
             return []
         if "FROM public.user_preferences WHERE user_id = %s AND completed" in q:

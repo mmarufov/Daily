@@ -52,11 +52,15 @@ jobs:
 
       - run: npm ci
 
+      - run: npm run lint
+
       - name: Typecheck
         run: npm run typecheck
 
       - name: Validate the export without writing
         run: npm run export:artifacts -- --check
+
+      - run: npm run export:demo -- --check
 
       - name: Validate the Lab export against its inputs
         run: npm run export:lab -- --check
@@ -69,7 +73,7 @@ jobs:
         # change to the harness moves it, the commit has to move with it --
         # otherwise the deployed site and the repository disagree.
         run: |
-          if ! git diff --quiet -- public/artifacts public/demo public/lab-artifacts; then
+          if [ -n "$(git status --porcelain -- public/artifacts public/demo public/lab-artifacts)" ]; then
             echo "::error::The committed export under web/public/ is out of date."
             echo "Run 'npm run export:all' in web/ and commit the result."
             git diff --stat -- public/artifacts public/demo public/lab-artifacts

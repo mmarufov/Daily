@@ -19,6 +19,7 @@ venv/
 
 # Test suite and its fixtures: the image runs the app, not the tests.
 tests/
+lab/
 
 # Eval corpora, labels, snapshots and cached model responses. Only
 # evals/events is copied (S4 reads it for offline report validation), so

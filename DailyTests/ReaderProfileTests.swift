@@ -1,6 +1,7 @@
 import XCTest
 @testable import Daily
 
+@MainActor
 final class ReaderProfileTests: XCTestCase {
     func testPatchOmissionVersusExplicitClear() throws {
         let encoder = JSONEncoder()

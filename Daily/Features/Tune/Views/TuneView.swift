@@ -1,16 +1,3 @@
-//
-//  TuneView.swift
-//  Daily
-//
-//  The Tune surface. Composer at top, the user's live feed below, ephemeral
-//  diff toast and 10-min Undo pill as overlays. No conversation bubbles —
-//  the chat is the input, the feed is the artifact.
-//
-//  Per DESIGN.md "Tune": "The chat is the tuner. The conversation must
-//  visibly change the feed. Diff is an ephemeral 2-second toast with Undo.
-//  Never persistent."
-//
-
 import SwiftUI
 
 struct TuneView: View {
@@ -33,10 +20,11 @@ struct TuneView: View {
                     TuneComposer(
                         text: $viewModel.inputText,
                         isStreaming: viewModel.isStreaming,
+                        isDiscussion: viewModel.currentThread != nil,
                         onSend: { Task { await viewModel.sendComposerMessage() } }
                     )
 
-                    if viewModel.showSuggestedChips && viewModel.currentThread?.kind != .article {
+                    if viewModel.showSuggestedChips && viewModel.currentThread == nil {
                         suggestedChipsRow
                     }
 
@@ -61,26 +49,36 @@ struct TuneView: View {
                         Text("Saved: \(summary)").font(AppTypography.footnote).padding(AppSpacing.sm)
                     }
 
-                    Rectangle()
-                        .fill(EditionPalette.sepia)
-                        .frame(height: EditionPalette.hairlineWidth)
+                    EditionDivider()
 
-                    ScrollView(.vertical, showsIndicators: false) {
-                        if let currentThread = viewModel.currentThread, currentThread.kind == .article {
-                            articleContextSection(thread: currentThread)
-                        } else {
-                            LiveFeedPeek(articles: viewModel.articles) { article in
-                                guard readerDestination == nil else { return }
-                                readerDestination = ArticleReaderDestination(article: article)
+                    if let thread = viewModel.currentThread {
+                        ScrollViewReader { scroll in
+                            ScrollView {
+                                discussion(thread: thread)
                             }
-                            .padding(.top, AppSpacing.sm)
+                            .onChange(of: viewModel.turns.count, initial: true) { _, _ in
+                                if let question = viewModel.turns.last(where: { $0.isUser }) {
+                                    scroll.scrollTo(question.id, anchor: .top)
+                                }
+                            }
                         }
+                    } else {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            if viewModel.isLoadingFeed && viewModel.articles.isEmpty {
+                                ProgressView("Loading stories…").padding()
+                            } else {
+                                LiveFeedPeek(articles: viewModel.articles) { article in
+                                    guard readerDestination == nil else { return }
+                                    readerDestination = ArticleReaderDestination(article: article)
+                                }
+                                .padding(.top, AppSpacing.sm)
+                            }
+                        }
+                        .refreshable { await viewModel.refreshLiveFeed() }
                     }
                 }
 
             }
-            .animation(.easeOut(duration: 0.25), value: viewModel.pendingDiff != nil)
-            .animation(.easeOut(duration: 0.25), value: viewModel.persistedUndo != nil)
             .background(EditionPalette.paper)
             .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
@@ -89,10 +87,7 @@ struct TuneView: View {
                     leadingToolbarButton
                 }
             }
-            .task {
-                await viewModel.loadHomeIfNeeded()
-                await viewModel.loadInitialFeed()
-            }
+            .task(id: viewModel.currentThread?.id) { await viewModel.loadInitialFeed() }
             .articleReaderDestination($readerDestination)
         }
     }
@@ -100,8 +95,8 @@ struct TuneView: View {
     // MARK: - Pieces
 
     private var navigationTitle: String {
-        if let currentThread = viewModel.currentThread, currentThread.kind == .article {
-            return "Tune for this story"
+        if let thread = viewModel.currentThread {
+            return thread.kind == .article ? "Discuss this story" : "Discussion"
         }
         return "Tune your feed"
     }
@@ -112,7 +107,7 @@ struct TuneView: View {
             Button("Done") { dismiss() }
                 .font(AppTypography.bodyMedium)
                 .foregroundStyle(EditionPalette.inkBlue)
-        } else if viewModel.currentThread?.kind == .article {
+        } else if viewModel.currentThread != nil {
             Button {
                 HapticService.impact(.light)
                 viewModel.goHome()
@@ -183,14 +178,36 @@ struct TuneView: View {
         .background(EditionPalette.paperSecondary)
     }
 
-    @ViewBuilder
-    private func articleContextSection(thread: ChatThread) -> some View {
-        if let articleID = thread.articleID,
-           let article = articleFromThread(articleID: articleID, articleTitle: thread.articleTitle) {
-            ArticleContextHeader(article: article)
-        } else {
-            EmptyView()
+    private func discussion(thread: ChatThread) -> some View {
+        LazyVStack(alignment: .leading, spacing: AppSpacing.lg) {
+            if let articleID = thread.articleID,
+               let article = articleFromThread(articleID: articleID, articleTitle: thread.articleTitle) {
+                ArticleContextHeader(article: article)
+            }
+            ForEach(viewModel.turns) { turn in
+                if !turn.plainText.isEmpty {
+                    VStack(alignment: .leading, spacing: AppSpacing.sm) {
+                        Text(turn.isUser ? "You" : "Daily AI")
+                            .font(AppTypography.metaCaps)
+                            .foregroundStyle(EditionPalette.inkBlue)
+                        Text(turn.plainText)
+                            .font(turn.isUser ? AppTypography.headline : AppTypography.bodyReading)
+                            .foregroundStyle(EditionPalette.ink)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ForEach(turn.sources) { source in
+                            if let url = source.asNewsArticle.originalSourceURL {
+                                Link(source.title, destination: url)
+                                    .font(AppTypography.footnote)
+                                    .foregroundStyle(EditionPalette.inkBlue)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, AppSpacing.md)
+                }
+            }
         }
+        .padding(.bottom, AppSpacing.lg)
     }
 
     /// Build a minimal NewsArticle stub from thread metadata so the context

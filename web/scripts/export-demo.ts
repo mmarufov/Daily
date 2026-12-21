@@ -13,7 +13,6 @@
 
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { parseArtifact } from '../lib/artifact'
@@ -47,14 +46,6 @@ const OUT = join(REPO, 'web', 'public', 'demo')
  * prototype's better numbers, which never served anyone.
  */
 const RUN_ID = process.env.DEMO_RUN_ID ?? 'prod-llm__2026-09-02__47edb50'
-
-function git(...args: readonly string[]): string {
-  try {
-    return execFileSync('git', args, { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
-  } catch {
-    return 'unknown'
-  }
-}
 
 interface UrlIndex {
   readonly byId: ReadonlyMap<string, string>
@@ -161,8 +152,17 @@ function main(): void {
   const validated = parseDemoBundle(bundle)
   if (!validated.ok) throw new Error(`Demo bundle invalid: ${validated.issues.join('; ')}`)
 
+  const file = join(OUT, 'editions.json')
+  const text = `${JSON.stringify(validated.value, null, 1)}\n`
+  if (process.argv.includes('--check')) {
+    if (!existsSync(file) || !readFileSync(file).equals(Buffer.from(text))) {
+      throw new Error('Missing or stale reader export. Rebuild with npm run export:all.')
+    }
+    console.log(`validated ${editions.length} reader editions (no files written)`)
+    return
+  }
   mkdirSync(OUT, { recursive: true })
-  writeFileSync(join(OUT, 'editions.json'), `${JSON.stringify(validated.value, null, 1)}\n`, 'utf8')
+  writeFileSync(file, text, 'utf8')
 
   const total = editions.reduce((sum, e) => sum + e.stories.length, 0)
   console.log(

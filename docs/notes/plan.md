@@ -1,3 +1,16 @@
+## Project audit (2026-12-21)
+
+- [x] Record the incoming diff and untracked files privately. Preserve the existing Preferences, OpenAPI, evaluation, and documentation work. Compare the active tree with origin/main without merging unrelated branch changes.
+- [x] Inventory all tracked and nonignored files. Check source, tests, packaging, workflows, documentation links, structured assets, and frozen evidence separately.
+- [x] Check iOS launch, identity, feed, reading, feedback, preferences, and API client state. Add regression tests and run Swift package and app checks.
+- [x] Check backend request contracts, persistence, workers, feed decisions, event processing, and account boundaries. Cover confirmed failures with offline tests.
+- [x] Check web routes, Lab execution, limits, evidence exports, and build. Verify types, unit tests, and production compilation.
+- [x] Check CI and release packaging against the working tree. Reconcile docs with active behavior while retaining dated records.
+- [x] Measure the effect of dropping short verdict batches on matched snapshots. Add an opt-in ID-based scoring path and its own evaluation protocol while retaining the historical baselines.
+- [x] Rerun verification and review the final diff against the saved baseline. Record coverage, failures, skipped checks, and prerequisites for live validation.
+
+See [audit results and release checks](project-audit-2026-12-21.md). All default suites passed. The strict evaluation recorded 29 missed targets. Hosted resources and feature activation remain unchanged.
+
 # Daily Redesign — Active Plan
 
 > **System map: `docs/architecture/systems.md`** — the app split into ten systems with contracts,

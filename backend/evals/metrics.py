@@ -9,6 +9,7 @@ a model or prompt swap is visible before it changes the feed.
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from collections import Counter
 from datetime import datetime, timezone
@@ -178,9 +179,11 @@ def offline_violations(summary: dict) -> list[str]:
     was offline.
     """
     out = []
-    if summary.get("cache_misses_total", 0):
+    if type(summary.get("cache_misses_total")) is not int:
+        out.append("missing or invalid network fetch count")
+    elif summary["cache_misses_total"]:
         out.append(f"{summary['cache_misses_total']} requests fetched over the network")
-    if "offline_misses_total" not in summary:
+    if type(summary.get("offline_misses_total")) is not int:
         out.append("no offline_misses_total: raised cache misses were not counted")
     elif summary["offline_misses_total"]:
         out.append(f"{summary['offline_misses_total']} raised cache misses "
@@ -207,6 +210,11 @@ def regression(key: str, higher_is_better: bool, baseline, value, tolerance: flo
         return None
     if value is None:
         return f"{key} became None (baseline {baseline})"
+    for number in (baseline, value, tolerance):
+        if type(number) not in (int, float) or not math.isfinite(number):
+            return f"{key} has an invalid comparison input: {number!r}"
+    if tolerance < 0:
+        return f"{key} has a negative tolerance"
     if higher_is_better and value < baseline - tolerance:
         return f"{key} regressed: {baseline} -> {value}"
     if not higher_is_better and value > baseline + tolerance:

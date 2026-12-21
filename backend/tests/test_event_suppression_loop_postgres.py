@@ -344,3 +344,98 @@ def test_priority_is_withheld_when_nothing_will_receipt_the_edition(conn, reader
         (reader["user_id"],),
     ).fetchone()
     assert remaining["n"] == 0, "an unjoinable receipt was written anyway"
+
+
+def test_explicit_already_knew_marks_the_delivered_development_seen(conn, reader, monkeypatch):
+    monkeypatch.setenv("S5_READER_ENABLED", "true")
+    request_id = str(uuid.uuid4())
+    development_id = _write_event_receipt(conn, reader, request_id)
+    card = _publish(conn, reader, request_id)["articles"][0]
+    payload = {**_client_receipt(card), "article_id": card["id"], "event_id": str(uuid.uuid4()),
+               "reader_generation": card["reader_generation"], "action": "already_knew"}
+    for _ in range(2):
+        result = reader_feedback.submit_feedback(conn, reader["user_id"], payload)
+        assert result["attributed"] and not result["signals_adjusted"]
+    assert (development_id, 1) in _seen(conn, reader)
+    assert conn.execute("SELECT count(*) AS n FROM public.reading_events WHERE user_id=%s",
+                        (reader["user_id"],)).fetchone()["n"] == 1
+
+
+def test_profile_change_and_reset_clear_passive_history(conn, reader, monkeypatch):
+    monkeypatch.setenv("S5_READER_ENABLED", "true")
+    from app.services import reader_repository
+
+    user_id, article_id = reader["user_id"], reader["article_id"]
+    intent_id = str(uuid.uuid4())
+
+    def edit(revision, label):
+        intent = {"id": intent_id, "kind": "topic", "label": label}
+        return reader_repository.mutate_reader(conn, user_id, {
+            "base_generation": 1, "base_revision": revision, "operation_id": str(uuid.uuid4()),
+            "patch": {"intents": [intent]}})
+
+    def publish(state):
+        feed_id = str(uuid.uuid4())
+        reader_feedback.record_delivery(conn, user_id, feed_id, state,
+                                        [{"id": article_id, "_reader_intent_ids": [intent_id]}])
+        return feed_id
+
+    def ingest(feed_id, event_type):
+        event = {"article_id": article_id, "event_id": str(uuid.uuid4()), "position": 0,
+                 "feed_request_id": feed_id, "type": event_type}
+        reader_feedback.ingest_events(conn, user_id, {"events": [event]})
+
+    def counts():
+        return (reader_feedback.load_topic_exposure(conn, user_id),
+                reader_feedback.load_topic_engagement(conn, user_id))
+
+    first = publish(edit(1, "Cricket"))
+    delayed = publish(reader_repository.load_reader(conn, user_id))
+    ingest(first, "impression")
+    ingest(first, "skip")
+    assert counts()[0] == {intent_id: 1} and counts()[1][intent_id] < 0
+    second = publish(edit(2, "Law"))
+    ingest(delayed, "skip")
+    assert counts() == ({}, {})
+    ingest(second, "impression")
+    ingest(second, "skip")
+    reader_repository.reset_learning(conn, user_id, {
+        "base_generation": 1, "base_revision": 3, "operation_id": str(uuid.uuid4()), "patch": {}})
+    assert counts() == ({}, {})
+
+
+def test_expired_impression_counts_and_optional_table_failures(conn, reader):
+    uid = reader["user_id"]
+    topic = str(uuid.uuid4())
+    reader_feedback._bump_topic_exposure(conn, uid, topic)
+    conn.execute("""UPDATE public.reader_topic_exposure SET window_start = now() - interval '15 days'
+                    WHERE user_id=%s""", (uid,))
+    assert reader_feedback.load_topic_exposure(conn, uid) == {}
+    with conn.transaction(force_rollback=True):
+        conn.execute("ALTER TABLE public.reader_topic_exposure RENAME TO hidden_exposure")
+        reader_feedback._bump_topic_exposure(conn, uid, topic)
+        assert reader_feedback.load_topic_exposure(conn, uid) == {}
+        assert conn.execute("SELECT 1 AS alive").fetchone()["alive"] == 1
+
+
+def test_exhausted_embedding_retry_cannot_remain_unclaimable(conn, reader, monkeypatch):
+    from app.services import reader_worker
+
+    monkeypatch.setenv("S5_WORKER_ENABLED", "true")
+    with conn.transaction(force_rollback=True):
+        reader_worker.install_schema(conn)
+        conn.execute("UPDATE public.reader_embedding_control SET enabled=true, daily_global_tokens=10, daily_user_tokens=10")
+        conn.execute("INSERT INTO public.understanding_recipes(id,definition) VALUES('test','{}')")
+        conn.execute("""INSERT INTO public.reader_embedding_jobs
+            (user_id,generation,intent_id,semantic_hash,space_id,recipe_id,state,attempts)
+            VALUES (%s,1,%s,'semantic','space','test','retry_wait',3)""",
+            (reader["user_id"], str(uuid.uuid4())))
+        assert reader_worker.claim(conn) == []
+        row = conn.execute("SELECT state FROM public.reader_embedding_jobs").fetchone()
+        assert row["state"] == "failed"
+
+        job = conn.execute("""UPDATE public.reader_embedding_jobs
+            SET state='running', lease_token=gen_random_uuid(), lease_until=now() + interval '1 minute'
+            RETURNING id, lease_token""").fetchone()
+        assert reader_worker._finish(conn, job, "retry_wait", "disabled", 300) == 1
+        assert conn.execute("SELECT state FROM public.reader_embedding_jobs").fetchone()["state"] == "failed"

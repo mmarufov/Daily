@@ -104,7 +104,10 @@ export function upstashStore(
       return body.map((entry: unknown) => {
         const e = entry as { result?: unknown; error?: unknown }
         if (typeof e?.error === 'string') throw new Error(`the counter store refused a command: ${e.error}`)
-        return e?.result ?? null
+        if (typeof e !== 'object' || e === null || !Object.hasOwn(e, 'result')) {
+          throw new Error('the counter store omitted a command result')
+        }
+        return e.result
       })
     },
   }
@@ -113,6 +116,8 @@ export function upstashStore(
 const KEYS = {
   active: 'lab:public:active',
   address: (key: string) => `lab:public:addr:${key}`,
+  ledger: (day: string) => `lab:public:ledger:${day}`,
+  // Include totals written by the preceding deployment until its UTC day rolls over.
   runs: (day: string) => `lab:public:runs:${day}`,
   cpu: (day: string) => `lab:public:cpu:${day}`,
 }
@@ -130,7 +135,7 @@ export interface Counts {
   readonly address_oldest: number | null
   /** Runs started today, this request included. */
   readonly runs_today: number
-  /** Metered CPU charged to today by runs that have finished. */
+  /** Earlier starts today, including worst-case reservations for unfinished runs. */
   readonly cpu_ms_today: number
 }
 
@@ -177,7 +182,7 @@ export function decide(counts: Counts, now: number, limits = PUBLIC_RUN_LIMITS):
   const over: Refusal[] = []
   const midnight = nextUtcMidnight(now)
 
-  if (counts.cpu_ms_today >= limits.cpu_ms_per_day) {
+  if (counts.cpu_ms_today + UNMETERED_RUN_CPU_MS > limits.cpu_ms_per_day) {
     over.push(
       refusal(
         'daily-cpu',
@@ -186,7 +191,7 @@ export function decide(counts: Counts, now: number, limits = PUBLIC_RUN_LIMITS):
         'cpu-ms',
         midnight,
         now,
-        `Today's runs have used ${minutes(counts.cpu_ms_today)} of microVM CPU as the platform metered it, against a daily allowance of ${minutes(limits.cpu_ms_per_day)}. It resets at 00:00 UTC.`,
+        `Today's runs account for ${minutes(counts.cpu_ms_today)} of microVM CPU including reservations. A run needs ${minutes(UNMETERED_RUN_CPU_MS)} available out of ${minutes(limits.cpu_ms_per_day)}. Capacity can return when runs finish or at 00:00 UTC.`,
       ),
     )
   }
@@ -236,9 +241,24 @@ export function decide(counts: Counts, now: number, limits = PUBLIC_RUN_LIMITS):
   return over.reduce((a, b) => (Date.parse(b.resets_at) > Date.parse(a.resets_at) ? b : a))
 }
 
-function num(value: unknown): number {
-  const n = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(n) ? n : 0
+function count(value: unknown): number {
+  const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) throw new Error('invalid counter')
+  return n
+}
+
+/** A day has at most 50 admitted slots. Redis returns alternating slot ids and scores. */
+function readLedger(entries: unknown, slot: string): { runs: number; previousCpu: number } {
+  if (!Array.isArray(entries) || entries.length % 2 !== 0) throw new Error('invalid ledger')
+  let previousCpu = 0
+  let reserved = false
+  for (let i = 0; i < entries.length; i += 2) {
+    const cpu = count(entries[i + 1])
+    if (entries[i] === slot) reserved = cpu === UNMETERED_RUN_CPU_MS
+    else previousCpu += cpu
+  }
+  if (!reserved) throw new Error('missing CPU reservation')
+  return { runs: entries.length / 2, previousCpu }
 }
 
 /** `ZRANGE ... WITHSCORES` returns `[member, score, ...]`. */
@@ -265,6 +285,7 @@ export async function admitRun(store: LimitStore, options: AdmitOptions): Promis
   const windowMs = limits.per_address.window_seconds * 1000
   const leaseMs = (limits.lease_seconds + (options.extra_lease_seconds ?? 0)) * 1000
   const address = KEYS.address(options.address_key)
+  const ledger = KEYS.ledger(day)
 
   const r = await store.exec([
     ['ZREMRANGEBYSCORE', KEYS.active, '-inf', now],
@@ -276,18 +297,22 @@ export async function admitRun(store: LimitStore, options: AdmitOptions): Promis
     ['ZCARD', address],
     ['ZRANGE', address, 0, 0, 'WITHSCORES'],
     ['PEXPIRE', address, windowMs],
-    ['INCR', KEYS.runs(day)],
-    ['EXPIRE', KEYS.runs(day), DAY_TTL_SECONDS],
+    ['ZADD', ledger, 'NX', UNMETERED_RUN_CPU_MS, slot],
+    ['EXPIRE', ledger, DAY_TTL_SECONDS],
+    ['ZRANGE', ledger, 0, -1, 'WITHSCORES'],
+    ['GET', KEYS.runs(day)],
     ['GET', KEYS.cpu(day)],
   ])
 
+  if (count(r[1]) !== 1 || count(r[5]) !== 1 || count(r[9]) !== 1) throw new Error('duplicate slot')
+  const { runs, previousCpu } = readLedger(r[11], slot)
   const counts: Counts = {
-    active: num(r[2]),
+    active: count(r[2]),
     active_earliest_expiry: firstScore(r[3]),
-    address: num(r[6]),
+    address: count(r[6]),
     address_oldest: firstScore(r[7]),
-    runs_today: num(r[9]),
-    cpu_ms_today: num(r[11]),
+    runs_today: runs + (r[12] === null ? 0 : count(r[12])),
+    cpu_ms_today: previousCpu + (r[13] === null ? 0 : count(r[13])),
   }
 
   const refused = decide(counts, now, limits)
@@ -311,7 +336,7 @@ export async function refund(
   await store.exec([
     ['ZREM', KEYS.active, reservation.slot],
     ['ZREM', KEYS.address(reservation.address_key), reservation.slot],
-    ['DECR', KEYS.runs(reservation.day)],
+    ['ZREM', KEYS.ledger(reservation.day), reservation.slot],
   ])
 }
 
@@ -320,11 +345,13 @@ export async function releaseRun(
   store: LimitStore,
   run: { readonly slot: string; readonly day: string; readonly cpu_ms: number | null },
 ): Promise<void> {
-  const charged = run.cpu_ms === null ? UNMETERED_RUN_CPU_MS : Math.max(0, Math.round(run.cpu_ms))
+  const charged = run.cpu_ms !== null && Number.isFinite(run.cpu_ms) && run.cpu_ms >= 0
+    ? Math.ceil(run.cpu_ms)
+    : UNMETERED_RUN_CPU_MS
   await store.exec([
     ['ZREM', KEYS.active, run.slot],
-    ['INCRBY', KEYS.cpu(run.day), charged],
-    ['EXPIRE', KEYS.cpu(run.day), DAY_TTL_SECONDS],
+    // A repeated delivery overwrites the same slot. An expired day stays expired.
+    ['ZADD', KEYS.ledger(run.day), 'XX', charged, run.slot],
   ])
 }
 
@@ -332,8 +359,7 @@ export async function releaseRun(
 export const REFUSAL_MEMORY_MS = 60_000
 
 /**
- * Cache address and daily refusals until reset or REFUSAL_MEMORY_MS, whichever comes first.
- * Concurrent slots can free at any time, so always check them against the store.
+ * Cache address and run-count refusals briefly. CPU and concurrency can free at any time.
  */
 export class PublicRunGate {
   private readonly remembered = new Map<string, { refusal: Refusal; until: number }>()
@@ -363,7 +389,7 @@ export class PublicRunGate {
     if (!admission.ok) {
       const { limit } = admission.refusal
       if (limit === 'per-address') this.remember(address, admission.refusal, options.now)
-      if (limit === 'daily-runs' || limit === 'daily-cpu') this.remember(day, admission.refusal, options.now)
+      if (limit === 'daily-runs') this.remember(day, admission.refusal, options.now)
     }
     return admission
   }

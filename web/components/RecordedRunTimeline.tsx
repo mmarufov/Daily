@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { CaseStatusMark } from './CaseStatusMark'
 import {
   executionElapsed,
@@ -19,7 +20,7 @@ export function RecordedRunTimelineView({ execution }: { execution: RecordedExec
       <div className="recorded-execution" data-testid="recorded-run-timeline">
         <h3>Recorded production execution</h3>
         <p>The recorded execution is unavailable. Open the Lab to inspect or run a parser.</p>
-        <a className="text-link" href="/lab#run">Open the Lab <span aria-hidden="true">↗</span></a>
+        <Link className="text-link" href="/lab#run">Open the Lab <span aria-hidden="true">↗</span></Link>
       </div>
     )
   }

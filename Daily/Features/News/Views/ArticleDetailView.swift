@@ -5,6 +5,11 @@
 
 import SwiftUI
 
+enum ArticleTextSize {
+    static let labels = ["XS", "S", "M", "L", "XL"]
+    static let multipliers: [CGFloat] = [0.8, 0.9, 1.0, 1.15, 1.3]
+}
+
 struct ArticleDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
@@ -18,18 +23,17 @@ struct ArticleDetailView: View {
     @StateObject private var reader: ArticleReaderModel
     @State private var sourceDestination: ArticleSourceDestination?
     @State private var showingChat = false
+    @State private var discussionFailed = false
     @State private var relatedArticles: [NewsArticle] = []
     @State private var relatedDestination: ArticleReaderDestination?
-    @State private var articleOpenTime = Date()
-    @State private var activeReadStart: Date?
-    @State private var activeReadArticle: NewsArticle?
+    @State private var visit: ReadingVisit?
     @State private var nativeBodyVisible = false
     @State private var viewportHeight: CGFloat = 0
     @State private var readerTask: Task<Void, Never>?
     @State private var relatedTask: Task<Void, Never>?
-    @State private var requestedRelated = false
+    @State private var relatedStatus: RelatedStatus = .idle
+    private enum RelatedStatus { case idle, loading, finished, failed }
     @State private var hasTrackedOpen = false
-    @State private var hasLoggedQualifyingRead = false
     @AppStorage("articleFontSize") private var fontSizeIndex = 2
 
     @ObservedObject private var bookmarks = BookmarkService.shared
@@ -71,10 +75,10 @@ struct ArticleDetailView: View {
 
     private var article: NewsArticle { reader.state.article }
     private var fontSizeMultiplier: CGFloat {
-        let sizes: [CGFloat] = [0.8, 0.9, 1.0, 1.15, 1.3]
+        let sizes = ArticleTextSize.multipliers
         return sizes.indices.contains(fontSizeIndex) ? sizes[fontSizeIndex] : 1
     }
-    private let fontSizeLabels = ["XS", "S", "M", "L", "XL"]
+    private let fontSizeLabels = ArticleTextSize.labels
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -101,13 +105,21 @@ struct ArticleDetailView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     discussButton
-                    if !requestedRelated {
-                        Button("Find related stories") {
-                            requestedRelated = true
+                    switch relatedStatus {
+                    case .idle, .failed:
+                        Button(relatedStatus == .idle ? "Find related stories" : "Retry related stories") {
+                            relatedStatus = .loading
                             relatedTask = Task { await loadRelatedArticles() }
                         }
+                    case .loading:
+                        ProgressView("Finding related stories…")
+                    case .finished:
+                        if relatedArticles.isEmpty {
+                            Text("No related stories found.").font(.footnote)
+                        } else {
+                            relatedStories
+                        }
                     }
-                    relatedStories
                 }
                 .frame(maxWidth: 700, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -133,6 +145,11 @@ struct ArticleDetailView: View {
                 presentedAsSheet: true
             )
         }
+        .alert("Discussion unavailable", isPresented: $discussionFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(tuneViewModel.errorMessage ?? "Please try again.")
+        }
         .articleReaderDestination($relatedDestination)
         .task {
             // SwiftUI may begin a view task while it is still committing the
@@ -141,8 +158,8 @@ struct ArticleDetailView: View {
             await Task.yield()
             guard !Task.isCancelled else { return }
             trackOpenIfNeeded()
-            articleOpenTime = Date()
-            hasLoggedQualifyingRead = false
+            visit = ReadingVisit(session: auth.sessionGeneration, now: ProcessInfo.processInfo.systemUptime)
+            reconcileReadingInterval()
             readerTask = Task { await loadReaderContent() }
             await readerTask?.value
         }
@@ -153,26 +170,35 @@ struct ArticleDetailView: View {
         }
         .onChange(of: sourceDestination) { _, _ in reconcileReadingInterval() }
         .onChange(of: showingChat) { _, _ in reconcileReadingInterval() }
+        .onChange(of: relatedDestination) { _, _ in reconcileReadingInterval() }
         .onChange(of: reader.state) { _, _ in
-            if activeReadArticle?.readContentHash != reader.state.article.readContentHash { finishReadingInterval() }
+            finishReadingInterval()
             reconcileReadingInterval()
         }
         .onChange(of: auth.sessionGeneration) { _, _ in
-            activeReadStart = nil; readerTask?.cancel(); relatedTask?.cancel()
+            visit = nil
+            readerTask?.cancel()
+            relatedTask?.cancel()
             reader.invalidate(); relatedArticles = []; dismiss()
         }
         .onReceive(NotificationCenter.default.publisher(for: .deliveryMembershipChanged)) { notification in
             guard let cards = notification.object as? [NewsArticle] else { return }
             guard let contract = cards.first(where: { $0.id == article.id }),
                   contract.readerRoute == .native,
-                  contract.acceptsReaderDetail(reader.state.article) else {
-                finishReadingInterval(); readerTask?.cancel(); reader.invalidate()
+                  !reader.state.isDisplayingNativeBody || contract.acceptsReaderDetail(reader.state.article) else {
+                finishReadingInterval()
+                readerTask?.cancel()
+                reader.membershipRevoked()
                 return
             }
         }
         .onDisappear {
             finishReadingInterval()
-            trackQuickBackIfNeeded()
+            if scenePhase == .active, relatedDestination == nil, sourceDestination == nil, !showingChat,
+               visit?.shouldLogSkip(now: ProcessInfo.processInfo.systemUptime, session: auth.sessionGeneration) == true {
+                ReadingEventTracker.shared.logSkip(article: article)
+            }
+            visit = nil
             readerTask?.cancel(); relatedTask?.cancel()
         }
     }
@@ -185,6 +211,7 @@ struct ArticleDetailView: View {
                     .font(AppTypography.toolbarIcon)
             }
             .tint(EditionPalette.inkBlue)
+            .disabled(tuneViewModel.isPreparingThread)
             .accessibilityLabel("Discuss with AI")
 
             Button {
@@ -349,7 +376,7 @@ struct ArticleDetailView: View {
             HStack(spacing: AppSpacing.sm) {
                 Image(systemName: "slider.horizontal.3")
                     .font(AppTypography.actionIcon)
-                Text("Discuss with Daily AI")
+                Text(tuneViewModel.isPreparingThread ? "Opening discussion…" : "Discuss with Daily AI")
                     .font(AppTypography.actionLabel)
             }
             .foregroundStyle(EditionPalette.inkBlue)
@@ -360,6 +387,7 @@ struct ArticleDetailView: View {
                     .stroke(EditionPalette.inkBlue, lineWidth: 1)
             )
         }
+        .disabled(tuneViewModel.isPreparingThread)
         .padding(.top, AppSpacing.md)
     }
 
@@ -383,9 +411,7 @@ struct ArticleDetailView: View {
                     .buttonStyle(PressableButtonStyle())
 
                     if index < related.count - 1 {
-                        Rectangle()
-                            .fill(EditionPalette.sepia)
-                            .frame(height: EditionPalette.hairlineWidth)
+                        EditionDivider()
                     }
                 }
             }
@@ -434,32 +460,16 @@ struct ArticleDetailView: View {
 
     private func reconcileReadingInterval() {
         let eligible = scenePhase == .active && nativeBodyVisible && reader.state.isDisplayingNativeBody
-            && sourceDestination == nil && !showingChat
-        if eligible && activeReadStart == nil {
-            activeReadStart = Date(); activeReadArticle = reader.state.article
+            && sourceDestination == nil && !showingChat && relatedDestination == nil
+        if eligible {
+            visit?.resume(article: article, now: ProcessInfo.processInfo.systemUptime)
+        } else {
+            finishReadingInterval()
         }
-        if !eligible { finishReadingInterval() }
-    }
-    private func finishReadingInterval() {
-        guard let start = activeReadStart else { return }
-        activeReadStart = nil
-        let displayed = activeReadArticle ?? reader.state.article
-        activeReadArticle = nil
-        let duration = Int(Date().timeIntervalSince(start))
-        if duration >= 5 { hasLoggedQualifyingRead = true }
-        ReadingEventTracker.shared.logRead(article: displayed,
-            durationSeconds: duration, nativeBodyWasDisplayed: true)
     }
 
-    /// S10 B1: fires only on a genuine navigation-away from this article
-    /// (.onDisappear -- the view leaving the navigation stack), never on
-    /// backgrounding the app (scenePhase changes go through a separate path
-    /// and never call this). Distinguishes "the reader didn't want this" from
-    /// "the reader left the app", per docs/stages/s10-implementation-plan.md batch B.
-    private func trackQuickBackIfNeeded() {
-        guard !hasLoggedQualifyingRead,
-              Date().timeIntervalSince(articleOpenTime) < 8 else { return }
-        ReadingEventTracker.shared.logSkip(article: article)
+    private func finishReadingInterval() {
+        visit?.pause(now: ProcessInfo.processInfo.systemUptime, session: auth.sessionGeneration, tracker: .shared)
     }
 
     private func trackOpenIfNeeded() {
@@ -473,19 +483,20 @@ struct ArticleDetailView: View {
         HapticService.impact(.medium)
         let session = auth.sessionGeneration
         Task {
-            await tuneViewModel.startArticleDiscussion(article)
+            let opened = await tuneViewModel.startArticleDiscussion(article)
             guard !Task.isCancelled, session == auth.sessionGeneration else { return }
-            showingChat = true
+            if opened { showingChat = true }
+            else { discussionFailed = true }
         }
     }
 
     private func loadRelatedArticles() async {
         let session = auth.sessionGeneration
+        defer { if relatedStatus == .loading { relatedStatus = .failed } }
         guard let token = accessTokenProvider(),
-              let results = try? await fetchRelatedArticles(article.title, 5, token) else {
-            return
-        }
+              let results = try? await fetchRelatedArticles(article.title, 5, token) else { return }
         guard !Task.isCancelled, session == auth.sessionGeneration else { return }
+        relatedStatus = .finished
         relatedArticles = results
             .filter { $0.id != article.id }
             .map { $0.safeForReaderCache().normalizedForDisplay() }

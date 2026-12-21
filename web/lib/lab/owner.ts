@@ -17,7 +17,7 @@
  * be more code to get wrong than the thing it protects.
  */
 
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 
 export type OwnerCheck =
   | { readonly ok: true }
@@ -43,12 +43,8 @@ export function authoriseOwner(
     return { ok: false, status: 401, reason: 'a bearer token is required to start a run' }
   }
 
-  const a = Buffer.from(presented)
-  const b = Buffer.from(expected)
-  // `timingSafeEqual` throws on a length mismatch, which would itself leak the
-  // length. Compare a fixed-width digest-free padding instead: equal lengths
-  // are required, and unequal ones cost the same as a wrong token.
-  const same = a.length === b.length && timingSafeEqual(a, b)
+  const digest = (token: string) => createHash('sha256').update(token).digest()
+  const same = timingSafeEqual(digest(presented), digest(expected))
   if (!same) return { ok: false, status: 401, reason: 'that token is not the owner token' }
   return { ok: true }
 }

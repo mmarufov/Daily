@@ -206,7 +206,17 @@ export async function executeStep(input: WorkflowInput): Promise<{
 // Disable retries after unhandled failures, including process termination.
 executeStep.maxRetries = 0
 
-/** Grade the journaled record bundle after execution, outside the microVM. */
+function decodeRecords(text: string): ReturnType<typeof parseRecordBundle> {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return { ok: false, issues: ['invalid JSON'] }
+  }
+  return parseRecordBundle(value)
+}
+
+/** Grade only the records journaled by the preceding step. */
 export async function gradeStep(
   recordsJson: string | null,
   failure: string | null,
@@ -224,7 +234,7 @@ export async function gradeStep(
   })
   if (failure !== null) return graded(evaluate(cases, null, { failure }))
   if (recordsJson === null) return graded(evaluate(cases, null, { failure: 'no records were produced' }))
-  const parsed = parseRecordBundle(JSON.parse(recordsJson))
+  const parsed = decodeRecords(recordsJson)
   return graded(
     parsed.ok
       ? evaluate(cases, parsed.value)
@@ -232,10 +242,7 @@ export async function gradeStep(
   )
 }
 
-/**
- * Cleanup errors must preserve the verdict. If the store is unavailable, the slot
- * expires by lease and this run's CPU charge is lost.
- */
+// On a store failure the full CPU reservation remains and the concurrency lease expires.
 export async function releaseStep(slot: string, day: string, cpuMs: number | null): Promise<{ released: boolean }> {
   'use step'
   const { releaseRun, upstashStore } = await import('./public-limits')
@@ -392,7 +399,6 @@ export async function investigateStep(input: InvestigationWorkflowInput): Promis
   const { investigate } = await import('./agent')
   const { runInSandbox, sandboxCredentials } = await import('./sandbox')
   const { uploadSet } = await import('./upload-set')
-  const { parseRecordBundle } = await import('./records')
   const { readSourceExcerpt } = await import('./source-excerpt')
   const { loadCasesForRun } = await import('./case-loader')
   const cases = await loadCasesForRun()
@@ -404,6 +410,7 @@ export async function investigateStep(input: InvestigationWorkflowInput): Promis
   let isolationFailure: string | null = null
 
   const result = await investigate({
+    candidateId: input.candidate_id,
     cases,
     readSource: readSourceExcerpt,
     evaluateCandidate: async (_candidateId, source) => {
@@ -434,7 +441,7 @@ export async function investigateStep(input: InvestigationWorkflowInput): Promis
         return { summary: `the harness exited ${execution.exit_code} and produced no records`, evaluation: null }
       }
       recordsJson = records
-      const parsed = parseRecordBundle(JSON.parse(records))
+      const parsed = decodeRecords(records)
       if (!parsed.ok) return { summary: `the record bundle did not validate: ${parsed.issues.join('; ')}`, evaluation: null }
 
       // Return outcome counts only, keeping grader feedback out of the proposal loop.

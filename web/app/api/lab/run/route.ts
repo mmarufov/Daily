@@ -22,11 +22,7 @@ import { handleRunRequest } from '@/lib/lab/public-run'
 
 export const runtime = 'nodejs'
 
-/**
- * One gate per instance, so its memory of refusals that cannot change before
- * they reset is shared by every request this instance serves. The counters
- * themselves are in the store.
- */
+// Only short-lived refusals are local. All instances reserve against one store.
 let gate: PublicRunGate | null | undefined
 
 function currentGate(): PublicRunGate | null {

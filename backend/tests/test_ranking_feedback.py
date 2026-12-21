@@ -12,6 +12,11 @@ from app.services import reader_repository as repository
 from app.services.reader_contract import intent_semantic_hash, validate_profile
 
 
+@pytest.fixture(autouse=True)
+def reader_receipts(monkeypatch):
+    monkeypatch.setenv("S5_READER_ENABLED", "true")
+
+
 def uid(number):
     return str(UUID(int=number))
 
@@ -46,6 +51,8 @@ class DB:
     def execute(self, sql, args=()):
         sql = " ".join(sql.split())
         self.calls.append((sql, args))
+        if "SELECT id FROM public.users" in sql:
+            return Result(row={"id": args[0]})
         if "SELECT intent_id,semantic_hash,weight" in sql:
             return Result(rows=self.learned)
         if "SELECT topic_key, count FROM public.reader_topic_exposure" in sql:
@@ -301,19 +308,21 @@ def test_passive_receipted_event_requires_own_article_request_and_position(recei
         "event_id": uid(30), "feed_request_id": uid(12), "position": position}]})
     assert result["inserted"] == int(valid)
     assert result["rejected_indices"] == ([] if valid else [0])
-    sql, args = db.calls[0]
+    assert "FROM public.users" in db.calls[0][0]
+    sql, args = db.calls[1]
     assert "user_id=%s AND feed_request_id=%s AND article_id=%s" in sql
     assert args == (uid(99), uid(12), uid(10))
     assert not any("reader_learned_signals" in sql for sql, _ in db.calls)
     if valid:
-        assert "r.user_id=%s AND r.feed_request_id=%s AND r.article_id=a.id" in db.calls[1][0]
+        assert "r.user_id=%s AND r.feed_request_id=%s AND r.article_id=a.id" in db.calls[2][0]
 
 
 def test_unreceipted_legacy_telemetry_stays_nonlearning():
     db = DB()
     result = feedback.ingest_events(db, uid(99), {"events": [{"type": "read", "article_id": uid(10)}]})
     assert result["inserted"] == 1
-    assert len(db.calls) == 1 and "INSERT INTO public.reading_events" in db.calls[0][0]
+    assert len(db.calls) == 2 and "FROM public.users" in db.calls[0][0]
+    assert "INSERT INTO public.reading_events" in db.calls[1][0]
 
 
 @pytest.mark.parametrize("installed", [True, False])
@@ -332,3 +341,31 @@ def test_reader_invalidation_includes_optional_ranking_claims_and_results(monkey
     db = InstalledDB()
     repository._invalidate(db, uid(99))
     assert calls == ([(db, uid(99))] if installed else [])
+
+
+def test_passive_signals_use_the_frozen_scoring_time():
+    state = snapshot()
+    as_of = datetime(2025, 1, 1, tzinfo=timezone.utc)
+
+    class EngagementDB(DB):
+        def execute(self, sql, args=()):
+            result = super().execute(sql, args)
+            if "FROM public.reader_topic_engagement" in sql:
+                assert as_of in args
+                return Result(rows=[{"topic_key": uid(1), "net_reward": 0.2,
+                                     "updated_at": as_of - timedelta(days=30)}])
+            if "FROM public.reader_topic_exposure" in sql:
+                assert as_of in args and "window_start" in sql
+            return result
+
+    assert feedback.load_learned_weights(EngagementDB(), uid(99), state, as_of=as_of) == {uid(1): 0.1}
+
+
+@pytest.mark.parametrize("weight,passive", [(0.8, 0.2), (-1, -0.2)])
+def test_combined_weight_stays_within_the_ranking_contract(monkeypatch, weight, passive):
+    state = snapshot()
+    now = datetime.now(timezone.utc)
+    row = {"intent_id": uid(1), "semantic_hash": intent_semantic_hash(state["profile"]["intents"][0]),
+           "weight": weight, "updated_at": now}
+    monkeypatch.setattr(feedback, "load_topic_engagement", lambda *a, **kw: {uid(1): passive})
+    assert feedback.load_learned_weights(DB(learned=[row]), uid(99), state, as_of=now) == {uid(1): weight}

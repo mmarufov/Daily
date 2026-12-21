@@ -222,8 +222,8 @@ reader state, versioned/idempotent edits, reviewed Tune mutations, attributed fe
 reset fencing, lexical retrieval and optional compatible per-interest embedding jobs are
 implemented. Revisionless writers are rejected when S5 is enabled. Semantic serving and
 paid workers remain default-off; production SQL/concurrency and quality gates are unproven.
-See [S5 audit](s5-reader-model-audit.md), [plan](s5-implementation-plan.md) and
-[implementation evidence and limitations](s5-implementation-status.md).
+See [S5 audit](../stages/s5-reader-model-audit.md), [plan](../stages/s5-implementation-plan.md) and
+[implementation evidence and limitations](../stages/s5-implementation-status.md).
 
 **Technology.**
 - One authoritative typed reader document in PostgreSQL; deterministic projections and
@@ -265,8 +265,8 @@ exclusive-connection execution and fresh reader/content/recipe authorization aft
 The full batch reaches an injected ID-keyed S7 adapter without legacy prefilters or a 100-row cap.
 Existing feed behavior remains unchanged by default; the S7 adapter is implemented but not activated.
 Unsupported language/sector hard policies fail closed with explicit unknown diagnostics.
-Live SQL, held-out recall and latency gates are not passed. See [S6 audit](s6-retrieval-audit.md),
-[implementation plan](s6-implementation-plan.md) and [actual status](s6-implementation-status.md).
+Live SQL, held-out recall and latency gates are not passed. See [S6 audit](../stages/s6-retrieval-audit.md),
+[implementation plan](../stages/s6-implementation-plan.md) and [actual status](../stages/s6-implementation-status.md).
 
 **Technology.**
 - PostgreSQL native lexical GIN + independently available current identity matches + compatible
@@ -299,8 +299,8 @@ Atomic publication includes the current minimal composition/S4 order and confirm
 revalidate reader, content, recipe, epoch and event dependencies without paid ranking calls.
 Legacy serving remains unchanged while S7 is off; its known weaknesses are not retroactively fixed.
 The pinned transport model and narrow central-identity capability are not calibrated quality claims.
-No live/provider/semantic quality verification was performed. See [S7 audit](s7-ranking-audit.md),
-[implementation plan](s7-implementation-plan.md) and [actual status](s7-implementation-status.md).
+No live/provider/semantic quality verification was performed. See [S7 audit](../stages/s7-ranking-audit.md),
+[implementation plan](../stages/s7-implementation-plan.md) and [actual status](../stages/s7-implementation-status.md).
 The S8 implementation additionally closes the client status-decoding, per-card reader-generation
 and immutable receipt-position gaps identified by its audit; live adoption remains gated.
 
@@ -337,8 +337,8 @@ are reauthorized before atomic publication. History-only rebuilds reuse valid S7
 GET preserves the immutable selected order. Native-body read hashes fence acknowledged novelty;
 source-web and changed-body evidence remain unknown. Client status, generation and receipt-position
 contracts are fixed, with explicit version negotiation. Legacy scoring is unchanged while off.
-No live SQL or semantic-quality verification was performed. See [S8 audit](s8-edition-assembly-audit.md),
-[implementation plan](s8-implementation-plan.md) and [verification/open gates](s8-implementation-status.md).
+No live SQL or semantic-quality verification was performed. See [S8 audit](../stages/s8-edition-assembly-audit.md),
+[implementation plan](../stages/s8-implementation-plan.md) and [verification/open gates](../stages/s8-implementation-status.md).
 
 **Technology.**
 
@@ -430,8 +430,8 @@ server-accepted feedback verbs are reachable from `WhyThisStorySheet` (was 3). D
 production measurement (2026-09-10, read-only): **0 rows, ever**, in `reading_events`; 3
 accounts total — governs why nothing beyond Tier 0 was attempted. Full trace, source-backed
 literature review, staged architecture, implementation and verification evidence are in
-[S10 audit](s10-learning-audit.md), [implementation plan](s10-implementation-plan.md) and
-[implementation status](s10-implementation-status.md).
+[S10 audit](../stages/s10-learning-audit.md), [implementation plan](../stages/s10-implementation-plan.md) and
+[implementation status](../stages/s10-implementation-status.md).
 
 **Technology.**
 - Attribution over the recorded reasons an article was shown, weighted by kind.

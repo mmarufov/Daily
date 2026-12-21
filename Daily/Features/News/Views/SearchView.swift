@@ -77,17 +77,8 @@ struct SearchView: View {
                 placement: .navigationBarDrawer(displayMode: .always),
                 prompt: "Search articles"
             )
-            .onChange(of: searchText) { _, newValue in
-                let query = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !query.isEmpty else {
-                    semanticResults = []
-                    return
-                }
-                Task {
-                    try? await Task.sleep(for: .milliseconds(400))
-                    guard searchText.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
-                    await performSemanticSearch(query: query)
-                }
+            .task(id: searchText) {
+                await performSemanticSearch(query: searchText.trimmingCharacters(in: .whitespacesAndNewlines))
             }
             .task {
                 await loadCategories()
@@ -97,14 +88,21 @@ struct SearchView: View {
     }
 
     private func performSemanticSearch(query: String) async {
-        guard let token = AuthService.shared.getAccessToken() else { return }
-        isSearching = true
+        semanticResults = []
+        isSearching = false
+        let auth = AuthService.shared
+        let session = auth.sessionGeneration
+        guard !query.isEmpty, let token = auth.getAccessToken() else { return }
         do {
-            semanticResults = try await BackendService.shared.semanticSearch(
+            try await Task.sleep(for: .milliseconds(400))
+            isSearching = true
+            let results = try await BackendService.shared.semanticSearch(
                 query: query, limit: 10, accessToken: token
             )
+            guard !Task.isCancelled, auth.sessionGeneration == session else { return }
+            semanticResults = results
         } catch {
-            semanticResults = []
+            guard !Task.isCancelled else { return }
         }
         isSearching = false
     }
@@ -112,7 +110,8 @@ struct SearchView: View {
     private func loadCategories() async {
         guard let token = AuthService.shared.getAccessToken() else { return }
         if let counts = try? await BackendService.shared.fetchCategories(accessToken: token) {
-            categoryCounts = Dictionary(uniqueKeysWithValues: counts.map { ($0.name, $0.count) })
+            guard !Task.isCancelled else { return }
+            categoryCounts = Dictionary(counts.map { ($0.name, $0.count) }, uniquingKeysWith: max)
         }
     }
 }

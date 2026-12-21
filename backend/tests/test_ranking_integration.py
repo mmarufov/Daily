@@ -9,6 +9,21 @@ from app.services import ranking_service as ranking
 from app.services import reader_integration, feed_service, user_source_pipeline
 
 
+# `get_feed`, `get_user_preferences` and `save_user_preferences` take the token
+# through `Depends(require_bearer_token)`. Every other route still parses the
+# header by hand with `_require_auth`. These tests call handlers directly, so no
+# dependency is resolved and the correct keyword has to be passed explicitly.
+BEARER_ROUTES = {"get_feed", "get_user_preferences", "save_user_preferences"}
+
+
+def auth_kwargs(route: str) -> dict:
+    """The auth keyword the given handler actually accepts."""
+    if route in BEARER_ROUTES:
+        return {"token": "token"}
+    return {"Authorization": "Bearer token"}
+
+
+
 class Connection:
     def __init__(self):
         self.statements = []
@@ -114,7 +129,7 @@ def test_get_is_provider_free_and_preserves_exact_edition(api, monkeypatch):
         return result
 
     monkeypatch.setattr(ranking, "cached_feed", cache)
-    assert asyncio.run(api.get_feed(Authorization="Bearer token", conn=None, limit=10, event_expiry="1")) is result
+    assert asyncio.run(api.get_feed(token="token", conn=None, limit=10, event_expiry="1")) is result
     assert api.pool.borrowed == 0 and api.pool.calls == 2
     builder.assert_not_awaited()
 
@@ -198,7 +213,7 @@ def test_s8_requires_receipt_capable_client_before_any_work(api, monkeypatch, ro
     ranker = AsyncMock(side_effect=AssertionError('old client must not build'))
     monkeypatch.setattr(api, '_s7_feed', ranker)
     with pytest.raises(api.HTTPException) as error:
-        asyncio.run(getattr(api, route)(Authorization='Bearer token', conn=None,
+        asyncio.run(getattr(api, route)(**auth_kwargs(route), conn=None,
                                         edition_version=None, event_expiry=None))
     assert error.value.status_code == 409
     ranker.assert_not_awaited()
@@ -209,7 +224,7 @@ def test_older_s7_client_gets_http_error_not_unknown_enum_or_empty_success(api, 
     monkeypatch.setenv('S8_SERVING_ENABLED', 'false')
     monkeypatch.setattr(api, '_s7_feed', AsyncMock(return_value={'status': status, 'articles': []}))
     with pytest.raises(api.HTTPException) as error:
-        asyncio.run(api.get_feed(Authorization='Bearer token', conn=None,
+        asyncio.run(api.get_feed(token='token', conn=None,
                                 edition_version=None, event_expiry=None))
     assert error.value.status_code == 503
 
@@ -218,5 +233,5 @@ def test_s8_client_keeps_typed_status_without_rewriting(api, monkeypatch):
     monkeypatch.setenv('S8_SERVING_ENABLED', 'true')
     result = {'status': 'building', 'articles': []}
     monkeypatch.setattr(api, '_s7_feed', AsyncMock(return_value=result))
-    assert asyncio.run(api.get_feed(Authorization='Bearer token', conn=None,
+    assert asyncio.run(api.get_feed(token='token', conn=None,
                                    edition_version='1', event_expiry=None)) is result

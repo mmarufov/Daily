@@ -13,6 +13,21 @@ from psycopg.errors import QueryCanceled
 from app.services import retrieval_runtime as runtime
 
 
+# `get_feed`, `get_user_preferences` and `save_user_preferences` take the token
+# through `Depends(require_bearer_token)`. Every other route still parses the
+# header by hand with `_require_auth`. These tests call handlers directly, so no
+# dependency is resolved and the correct keyword has to be passed explicitly.
+BEARER_ROUTES = {"get_feed", "get_user_preferences", "save_user_preferences"}
+
+
+def auth_kwargs(route: str) -> dict:
+    """The auth keyword the given handler actually accepts."""
+    if route in BEARER_ROUTES:
+        return {"token": "token"}
+    return {"Authorization": "Bearer token"}
+
+
+
 class Connection:
     def __init__(self):
         self.statements = []
@@ -490,7 +505,7 @@ def test_api_observation_never_blocks_the_feed_and_never_changes_it(api, monkeyp
     monkeypatch.setattr(reader_integration, 'finalize_feed', finalize)
 
     async def scenario():
-        result = await getattr(api, endpoint)(Authorization='token', limit=50, conn=object(),
+        result = await getattr(api, endpoint)(**auth_kwargs(endpoint), limit=50, conn=object(),
                                               event_expiry='1')
         # Shadow is still blocked on shadow_may_finish here: the feed above
         # completed without it.
@@ -567,7 +582,7 @@ def test_api_serving_gate_stops_before_feed_work(api, monkeypatch, endpoint):
     monkeypatch.setattr(event_integration, 'compose_feed', compose)
     monkeypatch.setattr(reader_integration, 'finalize_feed', finalize)
     with pytest.raises(api.HTTPException) as error:
-        asyncio.run(getattr(api, endpoint)(Authorization='token', limit=50, conn=object(),
+        asyncio.run(getattr(api, endpoint)(**auth_kwargs(endpoint), limit=50, conn=object(),
                                           event_expiry='1'))
     assert error.value.status_code == 503
     observation.assert_not_awaited()

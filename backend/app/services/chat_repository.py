@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from fastapi import HTTPException
+
 from app.services.article_content import article_content_transaction, register_ingested_article
 
 
@@ -110,7 +112,16 @@ def create_or_reuse_thread(
     article_title: str | None = None,
     local_day: str | None = None,
 ) -> dict[str, Any]:
-    with conn.cursor() as cur:
+    with conn.transaction(), conn.cursor() as cur:
+        # Serialize lookup and creation for the unique daily and article threads.
+        cur.execute("SELECT id FROM public.users WHERE id = %s AND NOT COALESCE(is_deleted, false) FOR UPDATE",
+                    (user_id,))
+        if not cur.fetchone():
+            raise HTTPException(401, "Account unavailable")
+        if article_id:
+            cur.execute("SELECT id FROM public.articles WHERE id=%s FOR KEY SHARE", (article_id,))
+            if not cur.fetchone():
+                raise HTTPException(404, "Article no longer available")
         if kind == "today":
             cur.execute(
                 """

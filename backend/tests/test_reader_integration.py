@@ -15,6 +15,11 @@ from app.services.reader_contract import validate_profile, apply_patch, intent_s
 from app.services.reader_source_reconcile import query_sources, reconcile_reader_sources
 
 
+@pytest.fixture(autouse=True)
+def reader_receipts(monkeypatch):
+    monkeypatch.setenv("S5_READER_ENABLED", "true")
+
+
 def identifier(number):
     return str(uuid.UUID(int=number))
 
@@ -147,11 +152,13 @@ def test_feed_uses_candidates_without_legacy_scoring_or_provider(monkeypatch):
     assert result["articles"][0]["reader_generation"] == 1
     assert result["articles"][0]["matched_profile_signals"] == ["AI regulation"]
     assert result["coverage"]["quality_evaluated"] is False
+    record.assert_not_called()
+    serving.finalize_feed(Mock(), "user", result)
     record.assert_called_once()
+    assert record.call_args.args[-1] == result["articles"]
 
 
 def test_old_feed_is_not_relabeled_as_current(monkeypatch):
-    monkeypatch.setenv("S5_READER_ENABLED", "true")
     monkeypatch.setattr(repo, "load_reader", lambda *a, **k: snapshot())
     with pytest.raises(repo.ReaderConflict):
         serving.finalize_feed(Mock(), "user", {"status": "ready", "reader_generation": 1,
@@ -159,7 +166,6 @@ def test_old_feed_is_not_relabeled_as_current(monkeypatch):
 
 
 def test_final_boundary_strips_private_evidence_and_stamps_s4_items(monkeypatch):
-    monkeypatch.setenv("S5_READER_ENABLED", "true")
     monkeypatch.setattr(repo, "load_reader", lambda *a, **k: snapshot())
     monkeypatch.setattr(repo, "publication_guard", lambda *a, **k: nullcontext())
     monkeypatch.setattr(feedback, "record_delivery", Mock())
@@ -199,7 +205,9 @@ def test_event_batch_validation_isolated_and_acknowledged():
     event = {"article_id": identifier(1), "event_id": identifier(2), "type": "tap"}
     result = feedback.ingest_events(conn, "user", {"events": [event, {**event, "duration_seconds": True}, None]})
     assert result == {"inserted": 1, "acknowledged": [identifier(2)], "rejected_indices": [1, 2]}
-    assert conn.execute.call_count == 1
+    assert conn.execute.call_count == 2
+    assert "FROM public.users" in conn.execute.call_args_list[0].args[0]
+    assert "INSERT INTO public.reading_events" in conn.execute.call_args_list[1].args[0]
     with pytest.raises(ValueError):
         feedback.ingest_events(conn, "user", {"events": [event] * 101})
 
@@ -209,7 +217,8 @@ def test_telemetry_cannot_be_second_explicit_learning_writer():
     conn.transaction.return_value = nullcontext()
     result = feedback.ingest_events(conn, "user", {"events": [{"article_id": identifier(1), "type": "more_like_this"}]})
     assert result["rejected_indices"] == [0]
-    conn.execute.assert_not_called()
+    conn.execute.assert_called_once()
+    assert "FROM public.users" in conn.execute.call_args.args[0]
 
 
 # --- S10 D: passive engagement (qualified reads, quick-backs) wired through ingest_events ---
@@ -224,6 +233,9 @@ class EventDB:
 
     def __init__(self, *, receipted=True, intent_ids=None):
         self.receipted = receipted
+        self.reader = snapshot()
+        self.receipt = {"generation": 1, "revision": 2}
+        self.native_hash = VALID_HASH
         self.intent_ids = intent_ids if intent_ids is not None else [identifier(1), identifier(2)]
         self.calls = []
 
@@ -233,10 +245,16 @@ class EventDB:
     def execute(self, sql, args=()):
         q = " ".join(sql.split())
         self.calls.append((q, args))
+        if q.startswith("SELECT id FROM public.users"):
+            return Result(row={"id": "user"})
+        if q.startswith("SELECT * FROM public.reader_profiles"):
+            return Result(row=self.reader)
+        if q.startswith("SELECT artifact.content_hash"):
+            return Result(row={"content_hash": self.native_hash})
         if q.startswith("SELECT final_position"):
             if not self.receipted:
                 return Result(row=None)
-            return Result(row={"final_position": 0, "intent_ids": self.intent_ids})
+            return Result(row={"final_position": 0, "intent_ids": self.intent_ids, **self.receipt})
         if q.startswith("INSERT INTO public.reading_events"):
             return Result(row={"id": identifier(66)})
         return Result()
@@ -368,3 +386,41 @@ def test_delayed_pre_reset_feedback_is_rejected(monkeypatch):
     with pytest.raises(repo.ReaderConflict):
         feedback.submit_feedback(FeedbackDB(), "user", {"event_id": identifier(90), "article_id": identifier(55),
             "reader_generation": 1, "action": "important"})
+
+
+@pytest.mark.parametrize("override", [
+    {"duration_seconds": 4}, {"duration_seconds": None}, {"read_content_hash": "b" * 64},
+    {"position": None}, {"event_id": None},
+])
+def test_unverified_reads_cannot_reward_topics(override):
+    conn = EventDB()
+    event = _event("read", duration_seconds=30, read_content_hash=VALID_HASH)
+    feedback.ingest_events(conn, "user", {"events": [{**event, **override}]})
+    assert not conn.engagement_writes()
+
+
+@pytest.mark.parametrize("event_type", ["impression", "skip", "read"])
+@pytest.mark.parametrize("receipt", [
+    {"generation": 0}, {"revision": 1}, {"ranking_recipe": "s7", "intent_semantic_hashes": {}},
+])
+def test_passive_learning_ignores_stale_and_unproven_receipts(event_type, receipt):
+    conn = EventDB()
+    conn.receipt.update(receipt)
+    feedback.ingest_events(conn, "user", {"events": [
+        _event(event_type, duration_seconds=30, read_content_hash=VALID_HASH)]})
+    assert not conn.engagement_writes() and not conn.exposure_writes()
+
+
+def test_edited_intent_cannot_inherit_passive_engagement():
+    conn = EventDB()
+    conn.receipt.update(revision=1, ranking_recipe="s7", intent_semantic_hashes={
+        identifier(1): "stale", identifier(2): intent_semantic_hash(profile()["intents"][1])})
+    feedback.ingest_events(conn, "user", {"events": [_event("skip")]})
+    assert [args[1] for _, args in conn.engagement_writes()] == [identifier(2)]
+
+
+def test_learning_revision_change_invalidates_pending_delivery(monkeypatch):
+    monkeypatch.setattr(repo, "load_reader", lambda *a: snapshot())
+    with pytest.raises(repo.ReaderConflict):
+        serving.finalize_feed(Mock(), "user", {"status": "ready", "reader_generation": 1,
+            "reader_revision": 2, "_reader_learning_revision": 0, "articles": []})

@@ -14,6 +14,7 @@ import signal
 
 from app.services import understanding_repository as repo
 from app.services.understanding_provider import OpenAIUnderstandingProvider, ProviderFailure
+from .worker_runtime import database_call, process_batch
 
 logger = logging.getLogger(__name__)
 
@@ -27,10 +28,7 @@ class UnderstandingWorker:
         self.tick_number = 0
 
     async def db(self, function, *args, **kwargs):
-        def operation():
-            with self.pool.connection() as conn:
-                return function(conn, *args, **kwargs)
-        return await asyncio.to_thread(operation)
+        return await database_call(self.pool, function, *args, **kwargs)
 
     async def process(self, job):
         reservation = None
@@ -79,8 +77,7 @@ class UnderstandingWorker:
         jobs = await self.db(repo.claim,limit=self.concurrency,fresh=fresh)
         if len(jobs)<self.concurrency:
             jobs += await self.db(repo.claim,limit=self.concurrency-len(jobs),fresh=not fresh)
-        await asyncio.gather(*(self.process(job) for job in jobs))
-        return len(jobs)
+        return await process_batch(jobs, self.process, self.concurrency)
 
     async def run(self):
         await self.db(repo.check_schema)

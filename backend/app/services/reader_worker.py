@@ -19,6 +19,7 @@ from pathlib import Path
 from .understanding_consumers import serving_recipe
 from .understanding_contract import normalize_text, validate_embedding
 from .understanding_provider import OpenAIUnderstandingProvider, ProviderFailure
+from .worker_runtime import database_call, process_batch
 
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
@@ -158,8 +159,10 @@ def claim(conn, *, limit=2):
             return []
         conn.execute('''UPDATE public.reader_embedding_jobs SET
           state=CASE WHEN attempts>=3 THEN 'failed' ELSE 'retry_wait' END,
-          lease_token=NULL,lease_until=NULL,failure_code='lease_expired',retry_at=clock_timestamp()
-          WHERE state='running' AND lease_until<=clock_timestamp()''')
+          lease_token=NULL,lease_until=NULL,retry_at=clock_timestamp(),updated_at=clock_timestamp(),
+          failure_code=CASE WHEN state='running' THEN 'lease_expired' ELSE 'attempts_exhausted' END
+          WHERE (state='running' AND lease_until<=clock_timestamp())
+             OR (state IN ('pending','retry_wait') AND attempts>=3)''')
         return conn.execute('''WITH due AS (
           SELECT id FROM public.reader_embedding_jobs WHERE state IN ('pending','retry_wait')
             AND attempts<3 AND retry_at<=clock_timestamp() ORDER BY retry_at,id
@@ -170,10 +173,11 @@ def claim(conn, *, limit=2):
 
 
 def _finish(conn, job, state, code=None, delay=0):
-    return conn.execute('''UPDATE public.reader_embedding_jobs SET state=%s,failure_code=%s,
+    return conn.execute('''UPDATE public.reader_embedding_jobs SET
+      state=CASE WHEN %s='retry_wait' AND attempts>=3 THEN 'failed' ELSE %s END,failure_code=%s,
       lease_token=NULL,lease_until=NULL,retry_at=clock_timestamp()+(%s*interval '1 second'),
       updated_at=clock_timestamp() WHERE id=%s AND state='running' AND lease_token=%s
-      AND lease_until>clock_timestamp()''', (state, code, delay, job['id'], job['lease_token'])).rowcount
+      AND lease_until>clock_timestamp()''', (state, state, code, delay, job['id'], job['lease_token'])).rowcount
 
 
 def prepare(conn, job):
@@ -266,10 +270,7 @@ class ReaderWorker:
         self.after_user = None
 
     async def db(self, function, *args, **kwargs):
-        def operation():
-            with self.pool.connection() as conn:
-                return function(conn, *args, **kwargs)
-        return await asyncio.to_thread(operation)
+        return await database_call(self.pool, function, *args, **kwargs)
 
     async def process(self, job):
         prepared = None
@@ -298,8 +299,7 @@ class ReaderWorker:
             return 0
         self.after_user = await self.db(reconcile, after_user=self.after_user)
         jobs = await self.db(claim, limit=self.concurrency)
-        await asyncio.gather(*(self.process(job) for job in jobs))
-        return len(jobs)
+        return await process_batch(jobs, self.process, self.concurrency)
 
     async def run(self):
         while not self.stop.is_set():

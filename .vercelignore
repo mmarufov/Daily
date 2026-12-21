@@ -2,6 +2,7 @@
 # Backend inclusions match scripts/stage-lab-evidence.ts; a test checks that set.
 
 /Daily
+/DailyAPI
 /DailyTests
 /DailyUITests
 /Daily.xcodeproj
@@ -11,6 +12,9 @@
 /.conductor
 /.github
 /.claude
+/.playwright-mcp
+/.gstack
+/.tmp
 
 # Everything under backend/, except the evidence the Lab functions stage.
 # A parent directory cannot be re-included once excluded, hence the walk.

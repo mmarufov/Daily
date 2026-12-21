@@ -221,7 +221,7 @@ export type Artifact = z.infer<typeof ArtifactSchema>
 
 export const ManifestEntrySchema = z.object({
   run_id: z.string(),
-  file: z.string(),
+  file: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/),
   runner: z.string(),
   snapshot: z.string(),
   protocol: unknownable(z.string()),
@@ -231,8 +231,8 @@ export const ManifestEntrySchema = z.object({
   is_baseline: z.boolean(),
   personas: z.number().int(),
   /** sha256 of the emitted artifact file, for integrity checking. */
-  sha256: z.string(),
-  bytes: z.number().int(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  bytes: z.number().int().positive(),
 })
 export type ManifestEntry = z.infer<typeof ManifestEntrySchema>
 
@@ -243,7 +243,11 @@ export const ManifestSchema = z.object({
   built_at: z.string(),
   /** Set only once every listed artifact has been written and validated. */
   complete: z.literal(true),
-  entries: z.array(ManifestEntrySchema),
+  entries: z.array(ManifestEntrySchema).refine(
+    entries => new Set(entries.map(e => e.run_id)).size === entries.length &&
+      new Set(entries.map(e => e.file)).size === entries.length,
+    'Each entry must have a unique file and run id.',
+  ),
   snapshots: z.array(SnapshotProvenanceSchema),
   notes: z.array(ProvenanceNoteSchema),
 })

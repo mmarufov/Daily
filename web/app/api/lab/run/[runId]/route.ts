@@ -24,44 +24,40 @@ function finished(status: string): boolean {
   return status === 'completed' || status === 'failed' || status === 'cancelled'
 }
 
-function within<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timed out')), ms)),
-  ])
+async function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timed out')), ms)
+    })
+    return await Promise.race([promise, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
-/**
- * Every progress event written so far, read without waiting for more.
- *
- * The stream stays open while the run is live, so reading it to the end would
- * turn a poll into a long-poll. The tail index says how many chunks exist;
- * exactly that many are read and the reader is let go. Null, rather than an
- * empty list, when the stream could not be read: "no events" and "could not
- * tell" are different statements.
- */
+/** Bound the whole snapshot, even when the tail lookup or a chunk stalls. */
 async function readProgress(run: ReturnType<typeof getRun>): Promise<ProgressEvent[] | null> {
+  let reader: ReadableStreamDefaultReader<unknown> | undefined
   try {
-    const readable = run.getReadable<unknown>({ namespace: PROGRESS_NAMESPACE })
-    const tail = await within(readable.getTailIndex(), 2_000)
-    if (tail < 0) {
-      await readable.cancel().catch(() => {})
-      return []
-    }
-    const reader = readable.getReader()
-    const events: ProgressEvent[] = []
-    try {
+    const stream = run.getReadable<unknown>({ namespace: PROGRESS_NAMESPACE })
+    const active = stream.getReader()
+    reader = active
+    const snapshot = async () => {
+      const tail = await stream.getTailIndex()
+      const events: ProgressEvent[] = []
       for (let i = 0; i <= Math.min(tail, 63); i += 1) {
-        const { value, done } = await within(reader.read(), 2_000)
+        const { value, done } = await active.read()
         if (done) break
         if (isProgressEvent(value)) events.push({ at: value.at, stage: value.stage.slice(0, 200) })
       }
-    } finally {
-      await reader.cancel().catch(() => {})
+      return events
     }
-    return events
+    return await within(snapshot(), 2_000)
   } catch {
     return null
+  } finally {
+    void reader?.cancel().catch(() => {})
   }
 }
 
@@ -74,35 +70,23 @@ export async function GET(
     return Response.json({ error: 'malformed run id' }, { status: 400, headers: NO_STORE })
   }
 
-  // `getRun` fetches nothing: it returns a handle, and the first property
-  // read is the first request. This route used to wrap only `getRun` in a
-  // try and then await `run.status` outside it, so an unknown id threw past
-  // the guard and production served a bodiless 500 for it. A visitor
-  // mistyping a run id is a 404; a 500 says this deployment is broken.
-  // `exists` maps the store's not-found to false; a store that rejects the id
-  // as malformed is the same answer for a reader.
-  const run = getRun(runId)
-  let exists: boolean
+  const missing = () => Response.json({ error: 'no such run' }, { status: 404, headers: NO_STORE })
   try {
-    exists = await run.exists
+    const run = getRun(runId)
+    if (!await within(Promise.resolve(run.exists), 3_000)) return missing()
+    const status = await within(Promise.resolve(run.status), 3_000)
+    // A pending workflow blocks on returnValue until completion.
+    const [outcome, progress] = await Promise.all([
+      status === 'completed' ? within(run.returnValue, 5_000) : null,
+      readProgress(run),
+    ])
+    return Response.json(
+      { run_id: runId, status, finished: finished(status), outcome, progress },
+      { headers: NO_STORE },
+    )
   } catch (error) {
     const status = (error as { status?: unknown } | null)?.status
-    if (status === 400 || status === 404) exists = false
-    else return Response.json({ error: 'the run store could not be reached' }, { status: 503, headers: NO_STORE })
+    if (status === 400 || status === 404) return missing()
+    return Response.json({ error: 'the run store could not be reached' }, { status: 503, headers: NO_STORE })
   }
-  if (!exists) {
-    return Response.json({ error: 'no such run' }, { status: 404, headers: NO_STORE })
-  }
-
-  const status = await run.status
-  // `returnValue` blocks until completion, so it is read only once the run
-  // has finished. `pending` is not finished: treating it as such awaited a
-  // run that had not started and turned a status poll into a long-poll.
-  const outcome = status === 'completed' ? await run.returnValue.catch(() => null) : null
-  const progress = await readProgress(run)
-
-  return Response.json(
-    { run_id: runId, status, finished: finished(status), outcome, progress },
-    { headers: NO_STORE },
-  )
 }

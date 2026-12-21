@@ -6,10 +6,27 @@ story went missing, which stage lost it?**
 ```bash
 # everything below is free and deterministic once the cache is warm
 EVAL_OFFLINE=1 python -m evals.run --runner prod  --snapshot 2026-08-31   # real production path
-EVAL_OFFLINE=1 python -m evals.run --runner proto --snapshot 2026-08-31   # prototype pipeline
+EVAL_OFFLINE=1 python -m evals.run --runner proto-s0-legacy-v1 --snapshot 2026-08-31
 python -m evals.compare --latest prod-llm 2026-08-31                       # diff two scorecards
 EVAL_OFFLINE=1 python -m pytest tests/test_eval_gate.py                    # the regression gate
 ```
+
+## Replay protocols
+
+Run the commands above in `backend/` with the backend environment active.
+Set `PYTHON_DOTENV_DISABLED=1` to ignore workstation configuration.
+Each scorecard lists the requests used by that run, including any repeated from earlier runs.
+
+| Runner | Evidence |
+|---|---|
+| `prod` | Default positional scorer. The regression gate pins this protocol even when another scorer is configured for deployment. |
+| `prod-keyed` | Opt-in feed scoring by article ID. Missing recordings or a fallback batch stop evaluation before a scorecard can be written. |
+| `proto-s0-legacy-v1` | Historical prototype with per-reader event discovery. The original recordings support this comparison. |
+| `proto` | Canonical global event detection. Changes to the requests require their own recordings. |
+
+The [December audit](../../docs/notes/project-audit-2026-12-21.md) covers the
+current quality gaps. Leave `FEED_KEYED_SCORING_ENABLED=false` until the new
+protocol has budgeted recordings and a reviewed quality comparison.
 
 ## How it fits together
 
@@ -94,12 +111,11 @@ signals because the answer is known by construction.
 
 ## The gate (`tests/test_eval_gate.py`)
 
-Always: fully offline (zero cache misses), calls bounded, and **no per-snapshot metric, including
-quiet-day false-major rate, worse than `results/baseline-*.json` by more than 0.05**. Under
-`EVAL_GATE_STRICT=1`, false-major must be zero, world-critical events must reach every prototype
-feed, and the absolute targets from `docs/architecture/filtering-architecture-plan.md §9` apply
-(recall@12 ≥ 0.8, ≤ 1 call). Production does
-not meet them today; the scorecard reports the gap every run so S6/S7 can close it.
+The gate checks snapshot hashes, baseline coverage, reader fixtures, labels,
+offline counters, request ceilings and the metrics in `GATED_METRICS`. A change
+greater than 0.05 in the wrong direction fails the gate for that snapshot.
+`EVAL_GATE_STRICT=1` adds absolute targets for recall, unwanted articles, critical
+events, false major stories and model calls. These targets remain unmet.
 
 ## Re-warming
 
@@ -125,7 +141,7 @@ python -m evals.label review --snapshot <date> --persona ray                 # h
 python -m evals.snapshot derive <date> <date>-quiet --clusters ev-01 --quiet # clones/prunes labels too
 ```
 
-## Results: 2026-08-31 snapshot, 10 personas, k = 12
+## Historical results for 2026-08-31 with 10 personas and k = 12
 
 Means over ten personas. Every queued must-see/contested row has an independent Codex editorial
 override with honest `source=agent` provenance; product-owner human review remains outstanding.

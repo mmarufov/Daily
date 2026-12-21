@@ -1,7 +1,22 @@
 import XCTest
 @testable import Daily
 
+@MainActor
 final class ChatV2ModelsTests: XCTestCase {
+    func testStreamPreservesLiteralFieldNamesAndHandlesMissingBlankLines() throws {
+        var decoder = ChatStreamDecoder()
+        XCTAssertNil(try decoder.receive("event: status"))
+        guard case .status(let status) = try decoder.receive(#"data: {"label":"Reading data: live"}"#)
+        else { return XCTFail("Missing status") }
+        XCTAssertEqual(status.label, "Reading data: live")
+        XCTAssertNil(try decoder.receive("event: section_delta"))
+        guard case .sectionDelta(let delta) = try decoder.receive(
+            #"data: {"index":0,"kind":"answer","delta":"  event: data: "}"#
+        ) else { return XCTFail("Missing answer") }
+        XCTAssertEqual(delta.delta, "  event: data: ")
+        XCTAssertNil(try decoder.receive(""))
+    }
+
     func testStreamingEventDecodesLiveCoverageStatus() throws {
         let payload = """
         {"label":"Searching live coverage"}

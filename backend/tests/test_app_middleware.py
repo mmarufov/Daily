@@ -1,42 +1,7 @@
-"""Regression test for a real bug found deploying to production for the first
-time in 5 months (2026-09-11): `_security_headers` called
-`response.headers.pop("Server", None)`, but Starlette's `MutableHeaders` has
-no `.pop` (it only implements `__delitem__`/`__contains__`, inherited from
-`Mapping` rather than `MutableMapping`). Every single request 500'd,
-including `/healthz`, because the middleware runs on every response.
-
-Every other test in this suite calls route handler functions directly
-(`main.build_feed(...)`) or stubs `fastapi` out entirely via
-`tests/_app_stubs.py` for speed -- none of them ever sends a request through
-the actual ASGI app, so none of them exercise `@app.middleware("http")`
-functions at all. That gap is exactly how this shipped past 1,884 passing
-tests and was only caught by deploying. This file intentionally uses the
-real `fastapi`/`starlette` (not the stub) and a real `TestClient` request,
-so a break in any middleware that runs on every response fails here first.
-"""
-import os
-import sys
-
-os.environ.setdefault("OPENAI_API_KEY", "test-key-not-used")
-
-# tests/conftest.py unconditionally imports tests._app_stubs before any test
-# module is collected, and that installs a minimal fake `fastapi` (no
-# TestClient, no real Starlette) into sys.modules for the whole session so
-# other tests can skip the heavy dependency. This file needs the real thing,
-# and whether it's already faked depends on collection order, so evict any
-# stub and anything built on top of it, then import fresh.
-for _name in list(sys.modules):
-    if _name == "fastapi" or _name.startswith("fastapi.") \
-            or _name == "app" or _name.startswith("app.") \
-            or _name == "services" or _name.startswith("services."):
-        del sys.modules[_name]
-
-import fastapi  # noqa: E402  (forces a real import from site-packages)
-
-assert fastapi.__file__ and "site-packages" in fastapi.__file__, (
-    "fastapi resolved to something other than the real installed package "
-    f"({fastapi.__file__!r}) -- the stub eviction above didn't work"
-)
+"""Run requests through production middleware without starting the pool or workers."""
+from contextlib import contextmanager
+from types import SimpleNamespace
+import uuid
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -76,3 +41,72 @@ def test_security_headers_applied_and_server_header_stripped():
     )
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
+
+
+def test_chat_connection_stays_checked_out_until_stream_finishes(monkeypatch):
+    markers = []
+
+    @contextmanager
+    def connection(**kwargs):
+        markers.append("acquired")
+        try:
+            yield object()
+        finally:
+            markers.append("released")
+
+    async def prepare(conn, **kwargs):
+        async def events():
+            markers.append("streaming")
+            yield "event: done\ndata: {}\n\n"
+        return events()
+
+    monkeypatch.setattr(main, "pool", SimpleNamespace(connection=connection))
+    monkeypatch.setattr(main, "_ensure_tables", lambda conn: None)
+    monkeypatch.setattr(main, "_get_user_id_from_token", lambda *_: "user")
+    monkeypatch.setattr(main.chat_service, "stream_thread_message", prepare)
+    response = client.post(f"/chat/threads/{uuid.uuid4()}/messages/stream",
+                           json={"content": "hello"}, headers={"Authorization": "Bearer test"})
+    assert response.status_code == 200
+    assert "event: done" in response.text
+    assert markers == ["acquired", "streaming", "released"]
+    assert response.headers["cache-control"] == "private, no-store"
+
+
+def test_chunked_upload_has_the_same_limit_as_a_declared_body():
+    parts = iter([b'{"value":"', b"a" * 600_000, b"a" * 600_000, b'"}'])
+    response = client.post("/auth/google", content=parts, headers={"content-type": "application/json"})
+    assert response.status_code == 413
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_rate_limit_groups_dynamic_paths_and_preserves_response_headers(monkeypatch):
+    monkeypatch.setattr(main, "_RL_RULES", (("/feed", 2, 60),))
+    monkeypatch.setattr(main, "_RL_BUCKETS", main.OrderedDict())
+    for i in range(3):
+        response = client.get(f"/feed/{uuid.uuid4()}", headers={"X-Forwarded-For": f"192.0.2.{i}"})
+        assert response.status_code == (401 if i < 2 else 429)
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["x-frame-options"] == "DENY"
+    assert 1 <= int(response.headers["retry-after"]) <= 60
+
+
+def test_rejected_stream_releases_checkout_before_sending_response(monkeypatch):
+    releases = []
+
+    @contextmanager
+    def connection(**kwargs):
+        try:
+            yield object()
+        finally:
+            releases.append(True)
+
+    def reject(*args):
+        raise main.HTTPException(401, "Expired")
+
+    monkeypatch.setattr(main, "pool", SimpleNamespace(connection=connection))
+    monkeypatch.setattr(main, "_get_user_id_from_token", reject)
+    response = client.post(f"/chat/threads/{uuid.uuid4()}/messages/stream",
+                           json={"content": "hello"}, headers={"Authorization": "Bearer test"})
+    assert response.status_code == 401
+    assert releases == [True]
+    assert response.json() == {"detail": "Expired"}

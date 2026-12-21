@@ -1,9 +1,8 @@
 'use client'
 
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+
 import { AnimatedDetails } from '@/components/AnimatedDetails'
-
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-
 import { personaName } from '@/lib/personas'
 import { buildSieve, cellState } from '@/lib/sieve'
 
@@ -36,8 +35,16 @@ interface SieveProps {
 /** Sweep buckets, matched by `.sieve-cell[data-b]` rules in globals.css. */
 const BUCKETS = 16
 
-/** Per-stage dwell during autoplay. See the comment at its use. */
+/** Dwell exceeds the 450 ms sweep and bucket delay. */
 const DWELL_MS = 620
+
+const MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+
+function subscribeMotion(changed: () => void) {
+  const media = window.matchMedia(MOTION_QUERY)
+  media.addEventListener('change', changed)
+  return () => media.removeEventListener('change', changed)
+}
 
 export function Sieve({
   fixtures,
@@ -45,107 +52,73 @@ export function Sieve({
   snapshot,
   showFixturePicker = true,
 }: SieveProps) {
-  const [fixtureKey, setFixtureKey] = useState(initialFixture)
+  const [selected, setSelected] = useState(initialFixture)
+  const fixtureKey = showFixturePicker ? selected : initialFixture
+  const fixture = fixtures.find((f) => f.key === fixtureKey) ?? fixtures[0]
+  if (!fixture) return null
 
-  const fixture = useMemo(
-    () => fixtures.find((f) => f.key === fixtureKey) ?? fixtures[0],
-    [fixtures, fixtureKey],
+  return (
+    <div className="flex flex-col gap-6">
+      {showFixturePicker ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p className="label m-0 shrink-0 text-ink-40">Reader fixture</p>
+          <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+            {fixtures.map((f) => (
+              <li key={f.key}>
+                <button
+                  type="button"
+                  onClick={() => setSelected(f.key)}
+                  aria-pressed={f.key === fixture.key}
+                  className={`chip ${f.key === fixture.key ? 'chip-on' : ''}`}
+                >
+                  {personaName(f.key)}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      <Playback key={`${snapshot}:${fixture.key}`} fixture={fixture} snapshot={snapshot} />
+    </div>
   )
-  const data = useMemo(() => buildSieve(fixture?.steps ?? []), [fixture])
-  const last = data.stages.length - 1
+}
 
-  const [index, setIndex] = useState(0)
-  // Autoplay is a one-shot demonstration, not a loop. It runs once per
-  // fixture, stops at the delivered feed, and any interaction cancels it — a
-  // hero that keeps moving while you are reading it is a hero you scroll past.
-  const [playing, setPlaying] = useState(false)
-  const cancelled = useRef(false)
+function Playback({ fixture, snapshot }: { fixture: SieveFixture; snapshot: string }) {
+  const data = useMemo(() => buildSieve(fixture.steps), [fixture])
+  const last = data.stages.length - 1
+  const reduced = useSyncExternalStore(subscribeMotion, () => window.matchMedia(MOTION_QUERY).matches, () => true)
+  const [automatic, setAutomatic] = useState(0)
+  const [manual, select] = useState<number | null>(null)
+  const index = Math.min(manual ?? (reduced ? last : automatic), last)
+  const playing = manual === null && !reduced && index < last
 
   useEffect(() => {
-    cancelled.current = false
-    setIndex(0)
-
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      // Reduced motion gets the answer instead of the performance.
-      setIndex(last)
-      return
-    }
-
-    setPlaying(true)
-    const timers: ReturnType<typeof setTimeout>[] = []
-    for (let s = 1; s <= last; s += 1) {
-      timers.push(
-        setTimeout(
-          () => {
-            if (cancelled.current) return
-            setIndex(s)
-            if (s === last) setPlaying(false)
-          },
-          // Dwell must exceed the sweep (300ms transition + 150ms of bucket
-          // delay, see globals.css) so a stage has finished settling before the
-          // next begins. Otherwise the previous stage's losses are still fading
-          // red under a caption that says nothing was removed.
-          650 + s * DWELL_MS,
-        ),
-      )
-    }
-    return () => {
-      for (const t of timers) clearTimeout(t)
-    }
-  }, [last, fixtureKey])
-
-  const stop = useCallback(() => {
-    cancelled.current = true
-    setPlaying(false)
-  }, [])
-
-  const select = useCallback(
-    (next: number) => {
-      stop()
-      setIndex(next)
-    },
-    [stop],
-  )
+    if (!playing) return
+    const delay = DWELL_MS + (index === 0 ? 650 : 0)
+    const timer = setTimeout(() => setAutomatic(index + 1), delay)
+    return () => clearTimeout(timer)
+  }, [playing, index])
 
   const current = data.stages[index]
   const first = data.stages[0]
-  if (fixture === undefined || current === undefined || first === undefined) return null
+  if (current === undefined || first === undefined) return null
 
   const atEnd = index >= last
   const share = first.survivors === 0 ? 0 : current.survivors / first.survivors
 
   return (
-    <div className="flex flex-col gap-6">
-      {showFixturePicker ? (
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <p className="label m-0 shrink-0 text-ink-40">Reader fixture</p>
-        <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-          {fixtures.map((f) => (
-            <li key={f.key}>
-              <button
-                type="button"
-                onClick={() => setFixtureKey(f.key)}
-                aria-pressed={f.key === fixtureKey}
-                className={`chip ${f.key === fixtureKey ? 'chip-on' : ''}`}
-              >
-                {personaName(f.key)}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-      ) : null}
-
+    <>
       <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
         <div className="flex items-end gap-4">
           <div>
             <p className="label m-0 text-ink-40">
               {atEnd ? 'Delivered to the reader' : 'Still in the pipeline'}
             </p>
-            <p className="readout m-0">{current.survivors.toLocaleString()}</p>
+            <p className="readout m-0">{current.survivors.toLocaleString('en-US')}</p>
           </div>
           <p className="m-0 pb-1.5 text-xs text-ink-40">
-            of {first.survivors.toLocaleString()}
+            of {first.survivors.toLocaleString('en-US')}
             <span className="block">{(share * 100).toFixed(1)}%</span>
           </p>
         </div>
@@ -158,7 +131,7 @@ export function Sieve({
           <p className="headline m-0 mt-1 text-lg">{current.label}</p>
           {current.lost > 0 ? (
             <p className="m-0 mt-1.5 text-xs text-ink-60">
-              <span className="text-signal">−{current.lost.toLocaleString()}</span> removed
+              <span className="text-signal">−{current.lost.toLocaleString('en-US')}</span> removed
               entering this stage
               {current.passRate !== null ? <> · {(current.passRate * 100).toFixed(1)}% passed</> : null}
             </p>
@@ -173,7 +146,7 @@ export function Sieve({
       <div className="sieve-plate">
         <div
           role="img"
-          aria-label={`${first.survivors.toLocaleString()} candidate articles for reader fixture ${personaName(fixture.key)}; ${current.survivors.toLocaleString()} remain after ${current.label}.`}
+          aria-label={`${first.survivors.toLocaleString('en-US')} candidate articles for reader fixture ${personaName(fixture.key)}; ${current.survivors.toLocaleString('en-US')} remain after ${current.label}.`}
           className="sieve"
         >
           {data.deaths.map((death, i) => (
@@ -201,7 +174,7 @@ export function Sieve({
         </p>
         <div className="flex shrink-0 gap-2">
           {playing ? (
-            <button type="button" onClick={stop} className="chip">
+            <button type="button" onClick={() => select(index)} className="chip">
               Stop
             </button>
           ) : (
@@ -245,7 +218,7 @@ export function Sieve({
                 </span>
                 <span className="w-full truncate text-xs">{stage.label}</span>
                 <span className={`text-xs ${on ? 'text-paper' : 'text-ink-60'}`}>
-                  {stage.survivors.toLocaleString()}
+                  {stage.survivors.toLocaleString('en-US')}
                 </span>
               </button>
             </li>
@@ -266,6 +239,6 @@ export function Sieve({
           are evidence, the positions are not.
         </p>
       </AnimatedDetails>
-    </div>
+    </>
   )
 }

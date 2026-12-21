@@ -8,10 +8,11 @@ import { randomUUID } from 'node:crypto'
 import type { WorkflowInput } from './orchestration'
 import { authoriseOwner } from './owner'
 import { addressBucket, addressKey, clientAddress, type PublicRunGate } from './public-limits'
-import { checkPatchScope } from './scope'
+import { checkPatchScope, MAX_PATCH_BYTES } from './scope'
 import { ALLOWED_PATCH_PATHS, specHash } from './spec'
 
-export const MAX_SOURCE_BYTES = 64 * 1024
+/** A candidate larger than this is refused before anything is allocated. */
+export const MAX_SOURCE_BYTES = MAX_PATCH_BYTES
 
 export interface RunRequestDeps {
   /** Null when no counter store is configured: the runner is closed. */
@@ -79,7 +80,7 @@ export async function handleRunRequest(request: Request, deps: RunRequestDeps): 
     admission = await deps.gate.admit({ now: at, address_key: key, slot, extra_lease_seconds: suspend })
   } catch {
     return json(
-      { error: 'the run counter could not be reached, so no run was started. Nothing was counted against you.' },
+      { error: 'The run counter is unavailable. No run was started.' },
       503,
     )
   }
@@ -91,7 +92,7 @@ export async function handleRunRequest(request: Request, deps: RunRequestDeps): 
   let run: { readonly runId: string }
   try {
     run = await deps.start({
-      run_id: `${candidateId}__${at.toString(36)}`,
+      run_id: `${candidateId}__${slot}`,
       candidate_id: candidateId,
       source,
       spec_hash: specHash(),
@@ -100,7 +101,11 @@ export async function handleRunRequest(request: Request, deps: RunRequestDeps): 
       day: admission.day,
     })
   } catch {
-    await deps.gate.refund({ slot: admission.slot, day: admission.day, address_key: key }).catch(() => {})
+    try {
+      await deps.gate.refund({ slot: admission.slot, day: admission.day, address_key: key })
+    } catch {
+      return json({ error: 'The run could not be started. Its reservation could not be confirmed as refunded.' }, 503)
+    }
     return json({ error: 'the run could not be started, and nothing was counted against you' }, 503)
   }
 

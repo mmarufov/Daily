@@ -715,7 +715,16 @@ function main(): void {
     throw new Error(`Export produced an invalid manifest:\n  ${validatedManifest.issues.join('\n  ')}`)
   }
 
+  const manifestJson = `${JSON.stringify(validatedManifest.value, null, 1)}\n`
   if (CHECK_ONLY) {
+    const expected = [...artifacts, { name: 'manifest.json', json: manifestJson }]
+    const files = new Set(readdirSync(OUT))
+    for (const { name, json } of expected) {
+      if (!files.delete(name) || !readFileSync(join(OUT, name)).equals(Buffer.from(json))) {
+        throw new Error(`Missing or stale export ${name}. Rebuild with npm run export:all in a full checkout.`)
+      }
+    }
+    if (files.size > 0) throw new Error(`Unexpected exports: ${Array.from(files).join(', ')}`)
     console.log(`validated ${entries.length} artifacts + manifest (no files written)`)
     return
   }
@@ -727,7 +736,7 @@ function main(): void {
   for (const { name, json } of artifacts) {
     writeFileSync(join(OUT, name), json, 'utf8')
   }
-  writeFileSync(join(OUT, 'manifest.json'), `${JSON.stringify(validatedManifest.value, null, 1)}\n`, 'utf8')
+  writeFileSync(join(OUT, 'manifest.json'), manifestJson, 'utf8')
 
   console.log(`wrote ${entries.length} artifacts + manifest.json to web/public/artifacts/`)
   for (const entry of entries) {

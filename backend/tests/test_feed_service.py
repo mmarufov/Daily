@@ -387,7 +387,7 @@ class FeedServiceTests(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(return_value=[matching_article, off_topic_article]),
         ), patch.object(
             feed_service,
-            "_save_feed_cache",
+            "_save_feed_cache", side_effect=lambda conn, uid, articles, **kwargs: articles,
         ), patch.object(
             feed_service,
             "get_openai_service",
@@ -474,7 +474,7 @@ class FeedServiceTests(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(return_value=[matching_article, off_topic_article]),
         ), patch.object(
             feed_service,
-            "_save_feed_cache",
+            "_save_feed_cache", side_effect=lambda conn, uid, articles, **kwargs: articles,
         ), patch.object(
             feed_service,
             "get_openai_service",
@@ -703,10 +703,6 @@ class FeedServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(candidates[0]["_score"], 0.0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestFeedBuildLog(unittest.TestCase):
     """The build log is observability, never a failure mode."""
 
@@ -742,3 +738,41 @@ class TestFeedBuildLog(unittest.TestCase):
 
     def test_skipped_without_cursor(self):
         feed_service._record_feed_build(None, "u", {})
+
+
+class EditionConsistencyTests(unittest.TestCase):
+    def test_publisher_quality_uses_serialized_source(self):
+        profile = feed_service._build_preference_profile("Climate news", {"topics": ["Climate"]})
+        candidate = {"title": "Solar energy", "summary": "Energy markets", "source": "Publisher"}
+        estimate = {"relevant": True, "score": 0.7, "reason": "Energy"}
+
+        def score(quality):
+            article = dict(candidate)
+            context = feed_service.ScoringContext(source_quality={"publisher": quality})
+            feed_service._apply_individual_analysis_results([article], [estimate], profile, context)
+            return article["_score"]
+
+        self.assertLess(score(0.1), score(0.5))
+        self.assertLess(score(0.5), score(0.9))
+
+    def test_published_at_retains_the_instant_in_a_non_utc_session(self):
+        published = datetime(2026, 10, 1, 11, tzinfo=timezone(timedelta(hours=5)))
+        row = {"id": uuid.uuid4(), "title": "A long title that will pass the minimum length threshold",
+               "url": "https://example.com/story", "published_at": published}
+        card = feed_service._rows_to_candidates([row])[0]
+        self.assertEqual(datetime.fromisoformat(card["published_at"]), published)
+
+    def test_duplicate_and_relevance_drops_are_counted_once(self):
+        stats = {}
+        articles = [
+            {"id": "a", "url": "https://example.com/a", "relevant": True},
+            {"id": "b", "url": "https://example.com/a", "relevant": True},
+            {"id": "c", "url": "https://example.com/c", "relevant": False},
+        ]
+        result = feed_service._select_edition(articles, 10, stats=stats)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(sum(stats["dropped_by_stage"].values()), len(articles) - len(result))
+
+
+if __name__ == "__main__":
+    unittest.main()

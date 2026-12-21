@@ -340,8 +340,8 @@ export const LabManifestEntrySchema = z.object({
    * every run — which is the one thing a reader most wants pointed out.
    */
   verdict_by_spec: z.record(z.string(), z.enum(['accepted-for-review', 'rejected', 'incomplete', 'failed', 'cancelled'])),
-  sha256: z.string(),
-  bytes: z.number().int(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  bytes: z.number().int().positive(),
   /**
    * Carried in the index so the page can *derive* what it claims about
    * execution instead of asserting it in prose.
@@ -371,7 +371,11 @@ export const LabManifestSchema = z.object({
   built_at: z.string(),
   /** Only set once every listed run has been written and validated. */
   complete: z.literal(true),
-  entries: z.array(LabManifestEntrySchema),
+  entries: z.array(LabManifestEntrySchema).refine(
+    entries => new Set(entries.map(e => e.run_id)).size === entries.length &&
+      new Set(entries.map(e => e.file)).size === entries.length,
+    'Each entry must have a unique file and run id.',
+  ),
   notes: z.array(z.object({ severity: z.enum(['info', 'caution', 'warning']), message: z.string(), source: z.string() })),
 })
 export type LabManifest = z.infer<typeof LabManifestSchema>

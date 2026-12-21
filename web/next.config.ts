@@ -27,15 +27,13 @@ const config: NextConfig = {
     '/.well-known/workflow/v1/flow': LAB_EVIDENCE,
     '/.well-known/workflow/v1/step': LAB_EVIDENCE,
   },
-  // The evidence explorer renders only committed/exported artifacts, so it is
-  // safe to cache publicly. Reader responses are per-user and must never be
-  // shared; those routes set their own no-store headers at the handler.
+  // Exports can change under an existing URL, including manifest.json.
   async headers() {
     return [
       {
         source: '/artifacts/:path*',
         headers: [
-          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+          { key: 'Cache-Control', value: 'public, max-age=0, must-revalidate' },
         ],
       },
     ]

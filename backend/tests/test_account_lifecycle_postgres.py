@@ -449,3 +449,349 @@ def test_gcing_an_article_takes_its_reading_events_with_it(conn):
     # ago: retention is keyed on the article's age, never the event's.
     assert surviving == [fresh_article]
     account_lifecycle.delete_account(conn, user_id)
+
+
+def test_provider_subject_owns_account_even_when_email_changes_or_is_absent(conn):
+    identity = {"provider": "apple", "provider_user_id": secrets.token_hex(12)}
+    email = f"{secrets.token_hex(6)}@example.com"
+    first = app_main._upsert_user_from_oauth(conn, {**identity, "email": email})
+    assert app_main._upsert_user_from_oauth(conn, identity)["id"] == first["id"]
+    changed = {**identity, "email": f"new-{email}"}
+    assert app_main._upsert_user_from_oauth(conn, changed)["id"] == first["id"]
+    other = app_main._upsert_user_from_oauth(
+        conn, {**identity, "provider": "google", "email": email}
+    )
+    assert other["id"] != first["id"]
+
+
+def test_same_second_logins_are_independently_revocable(conn, monkeypatch):
+    import asyncio
+
+    identity = {"provider": "google", "provider_user_id": secrets.token_hex(12),
+                "email": f"{secrets.token_hex(6)}@example.com"}
+
+    async def verify(_):
+        return identity
+
+    monkeypatch.setattr(app_main, "_verify_google_id_token", verify)
+    monkeypatch.setattr(app_main.time, "time", lambda: 1_800_000_000)
+    first, second = [asyncio.run(app_main.auth_google({"id_token": "test"}, conn)) for _ in range(2)]
+    assert first["user"]["id"] == second["user"]["id"]
+    assert first["token"] != second["token"]
+    assert account_lifecycle.revoke_session(conn, first["token"])
+    assert app_main._get_user_id_from_token(conn, second["token"]) == first["user"]["id"]
+
+
+@pytest.mark.parametrize("action", ["hide_source", "less_like_this"])
+def test_receiptless_feedback_retry_after_cache_eviction(conn, monkeypatch, action):
+    import asyncio
+    from app.services import reader_integration
+
+    monkeypatch.setattr(reader_integration, "enabled", lambda: False)
+    user = _make_user(conn)
+    _seed_user_rows(conn, user)
+    token = _make_session(conn, user)
+    receipt = uuid.uuid4()
+    article = conn.execute(
+        "UPDATE public.user_feed_cache SET feed_request_id = %s WHERE user_id = %s RETURNING article_id",
+        (receipt, user),
+    ).fetchone()["article_id"]
+    payload = {"article_id": str(article), "action": action}
+    for _ in range(2):
+        asyncio.run(app_main.submit_feed_feedback(payload, f"Bearer {token}", conn))
+    events = conn.execute(
+        "SELECT feed_request_id FROM public.reading_events WHERE user_id = %s AND event_type = %s",
+        (user, action),
+    ).fetchall()
+    assert events == [{"feed_request_id": receipt}]
+
+
+def test_failed_signal_write_rolls_back_feedback_and_allows_retry(conn, monkeypatch):
+    import asyncio
+    from app.services import feedback_signals, reader_integration
+
+    monkeypatch.setattr(reader_integration, "enabled", lambda: False)
+    user = _make_user(conn)
+    _seed_user_rows(conn, user)
+    token = _make_session(conn, user)
+    article = conn.execute(
+        "SELECT article_id FROM public.user_feed_cache WHERE user_id = %s", (user,)
+    ).fetchone()["article_id"]
+    payload = {"article_id": str(article), "action": "important"}
+
+    def fail(*_):
+        raise RuntimeError("signal store unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(feedback_signals, "_attributions", fail)
+        with pytest.raises(RuntimeError, match="signal store unavailable"):
+            asyncio.run(app_main.submit_feed_feedback(payload, f"Bearer {token}", conn))
+    assert conn.execute("SELECT 1 FROM public.user_feed_cache WHERE user_id=%s", (user,)).fetchone()
+    assert not conn.execute(
+        "SELECT 1 FROM public.reading_events WHERE user_id=%s AND event_type='important'", (user,)
+    ).fetchone()
+    result = asyncio.run(app_main.submit_feed_feedback(payload, f"Bearer {token}", conn))
+    assert result["signals_adjusted"] > 0
+
+
+def test_edited_preferences_preserve_choices_and_rebuild_source_brief(conn, monkeypatch):
+    import asyncio
+    from app.api_models import UserPreferencesUpdate
+    from app.services import reader_integration
+
+    monkeypatch.setattr(reader_integration, "enabled", lambda: False)
+    user = _make_user(conn)
+    token = _make_session(conn, user)
+    body = UserPreferencesUpdate(
+        ai_profile="  Topic A  ",
+        interests={"topics": ["Topic A"], "locations": [], "industry_code": "44"},
+        user_profile_v2={
+            "stable_interests": ["Topic A"], "locations": [], "future_option": "keep",
+            "source_selection_brief": {"priority_topics": ["Old"], "must_avoid_topics": ["Old"]},
+        },
+    )
+    calls = []
+
+    def provider():
+        calls.append(True)
+        raise RuntimeError("should not call provider")
+
+    monkeypatch.setattr(app_main, "get_openai_service", provider)
+    response = asyncio.run(app_main.save_user_preferences(body, token, conn))
+    assert not calls
+    assert response["ai_profile"] == "Topic A"
+    assert response["interests"]["industry_code"] == "44"
+    assert response["user_profile_v2"]["future_option"] == "keep"
+    assert response["source_selection_brief"]["priority_topics"] == ["Topic A"]
+    assert response["source_selection_brief"]["must_avoid_topics"] == []
+    assert response["user_profile_v2"]["source_selection_brief"] == response["source_selection_brief"]
+
+
+def test_source_reset_failure_rolls_back_preferences_and_cache(conn, monkeypatch):
+    import asyncio
+    from app.api_models import UserPreferencesUpdate
+    from app.services import reader_integration
+
+    monkeypatch.setattr(reader_integration, "enabled", lambda: False)
+    user = _make_user(conn)
+    token = _make_session(conn, user)
+    _seed_user_rows(conn, user)
+    before = asyncio.run(app_main.get_user_preferences(token, conn))
+
+    def fail(*args):
+        raise RuntimeError("source reset failed")
+
+    monkeypatch.setattr(app_main, "_clear_user_source_graph", fail)
+    monkeypatch.setattr(app_main, "get_openai_service", lambda: None)
+    body = UserPreferencesUpdate(ai_profile="New interests", interests={"topics": ["Swift"]})
+    with pytest.raises(RuntimeError, match="source reset failed"):
+        asyncio.run(app_main.save_user_preferences(body, token, conn))
+    assert asyncio.run(app_main.get_user_preferences(token, conn)) == before
+    assert conn.execute("SELECT 1 FROM public.user_feed_cache WHERE user_id=%s", (user,)).fetchone()
+
+
+def test_suggestion_updates_both_formats_once_and_cannot_be_dismissed_later(conn, monkeypatch):
+    import asyncio
+    from app.services import reader_integration
+
+    monkeypatch.setattr(reader_integration, "enabled", lambda: False)
+    user = _make_user(conn)
+    token = _make_session(conn, user)
+    conn.execute("INSERT INTO public.user_preferences (user_id, completed) VALUES (%s, true)", (user,))
+    suggestion = conn.execute(
+        "INSERT INTO public.interest_suggestions (user_id, topic, confidence) VALUES (%s,'Swift',1) RETURNING id",
+        (user,),
+    ).fetchone()["id"]
+    args = (str(suggestion), f"Bearer {token}", conn)
+    for _ in range(2):
+        assert asyncio.run(app_main.accept_interest_suggestion(*args))["topic"] == "Swift"
+    with pytest.raises(app_main.HTTPException) as error:
+        asyncio.run(app_main.dismiss_interest_suggestion(*args))
+    assert error.value.status_code == 409
+    prefs = asyncio.run(app_main.get_user_preferences(token, conn))
+    assert prefs["interests"]["topics"] == prefs["user_profile_v2"]["stable_interests"] == ["Swift"]
+
+
+def test_discovery_rejects_changed_preferences_and_keeps_cooldown(conn, monkeypatch):
+    import asyncio
+    from app.services import source_discovery, reader_integration
+
+    monkeypatch.setattr(reader_integration, "enabled", lambda: False)
+    monkeypatch.setattr(app_main, "_ensure_tables", lambda conn: None)
+    user = _make_user(conn)
+    token = _make_session(conn, user)
+    _seed_user_rows(conn, user)
+    conn.execute("UPDATE public.user_preferences SET completed=true WHERE user_id=%s", (user,))
+    calls = []
+
+    async def suggest(*args):
+        calls.append(True)
+        conn.execute("UPDATE public.user_preferences SET updated_at = clock_timestamp() WHERE user_id=%s",
+                     (user,))
+        return []
+
+    async def validate(_):
+        return []
+
+    monkeypatch.setattr(source_discovery, "_ai_suggest_feeds", suggest)
+    monkeypatch.setattr(source_discovery, "_validate_candidate_sources", validate)
+    monkeypatch.setattr(source_discovery, "_select_sources_for_profile",
+                        lambda *_: [{"url": "https://stale.example.org"}])
+    for expected in (409, 429):
+        with pytest.raises(app_main.HTTPException) as error:
+            asyncio.run(app_main.discover_sources(f"Bearer {token}", conn))
+        assert error.value.status_code == expected
+    assert int(error.value.headers["Retry-After"]) > 0
+    assert calls == [True]
+    rows = conn.execute("SELECT source_url FROM public.user_sources WHERE user_id = %s", (user,)).fetchall()
+    assert len(rows) == 1 and rows[0]["source_url"].startswith("https://example.com/")
+
+
+def test_rediscovery_respects_source_hidden_during_validation(conn, monkeypatch):
+    import asyncio
+    from app.services import source_discovery, reader_integration
+
+    monkeypatch.setattr(reader_integration, "enabled", lambda: False)
+    user = _make_user(conn)
+    token = _make_session(conn, user)
+    _seed_user_rows(conn, user)
+    stale = conn.execute("SELECT source_url FROM public.user_sources WHERE user_id=%s", (user,)).fetchone()
+    article = conn.execute("SELECT article_id FROM public.user_feed_cache WHERE user_id=%s", (user,)).fetchone()
+    conn.execute("INSERT INTO public.article_source_links (article_id, source_url) VALUES (%s,%s)",
+                 (article["article_id"], stale["source_url"]))
+    revision = conn.execute(
+        "UPDATE public.user_preferences SET completed=true WHERE user_id=%s RETURNING updated_at", (user,)
+    ).fetchone()["updated_at"]
+    keep = "https://allowed.example.org/feed"
+
+    async def suggest(*args):
+        return []
+
+    async def validate(_):
+        await app_main.submit_feed_feedback(
+            {"action": "hide_source", "article_id": str(article["article_id"])}, f"Bearer {token}", conn
+        )
+        return [{"url": url, "source_kind": "publisher", "selection_rank": i}
+                for i, url in enumerate([stale["source_url"], keep])]
+
+    monkeypatch.setattr(source_discovery, "_ai_suggest_feeds", suggest)
+    monkeypatch.setattr(source_discovery, "_validate_candidate_sources", validate)
+    monkeypatch.setattr(source_discovery, "_score_candidate_source",
+                        lambda *a, **k: (1, "exact", [], [], "core", "topic", 1, 1))
+    result = asyncio.run(source_discovery.discover_sources_for_user(
+        conn, user, {}, "News", preferences_updated_at=revision
+    ))
+    assert [row["source_url"] for row in result["sources"]] == [keep]
+    assert conn.execute("SELECT source_url FROM public.user_sources WHERE user_id=%s", (user,)).fetchall() == [
+        {"source_url": keep}
+    ]
+
+
+def test_pin_invalidates_previous_feed_and_briefing(conn, monkeypatch):
+    import asyncio
+    from app.services import reader_integration
+
+    monkeypatch.setattr(reader_integration, "enabled", lambda: False)
+    user = _make_user(conn)
+    token = _make_session(conn, user)
+    _seed_user_rows(conn, user)
+    conn.execute("INSERT INTO public.briefing_cache (user_id,content) VALUES (%s,'Previous')", (user,))
+    pin = asyncio.run(app_main.create_entity_pin({"name": "Computing"}, f"Bearer {token}", conn))
+    for table in ("user_feed_cache", "briefing_cache"):
+        assert not conn.execute(f"SELECT 1 FROM public.{table} WHERE user_id=%s", (user,)).fetchone()
+    assert asyncio.run(app_main.delete_entity_pin(pin["id"], f"Bearer {token}", conn))["deleted"]
+
+
+def test_create_article_thread_twice_reuses_thread(conn, monkeypatch):
+    import asyncio
+
+    user = _make_user(conn)
+    token = _make_session(conn, user)
+    _seed_user_rows(conn, user)
+    monkeypatch.setattr(app_main, "_ensure_tables", lambda conn: None)
+    article = conn.execute("SELECT article_id FROM public.user_feed_cache WHERE user_id=%s", (user,)).fetchone()
+    body = {"kind": "article", "article_id": str(article["article_id"])}
+    first, second = [asyncio.run(app_main.create_chat_thread(body, f"Bearer {token}", conn)) for _ in range(2)]
+    assert first["id"] == second["id"]
+
+
+@pytest.mark.parametrize("invalidate", [True, False])
+def test_briefing_requires_unchanged_edition_at_publication(conn, monkeypatch, invalidate):
+    import asyncio
+    from types import SimpleNamespace
+    from app.services import feed_service, openai_service, ranking_service, reader_integration
+
+    monkeypatch.setattr(ranking_service, "enabled", lambda: False)
+    monkeypatch.setattr(reader_integration, "enabled", lambda: False)
+    user = _make_user(conn)
+    token = _make_session(conn, user)
+    receipt = uuid.uuid4()
+    articles = [{"id": str(uuid.uuid4())} for _ in range(3)]
+    for article in articles:
+        conn.execute("INSERT INTO public.articles (id, title, url) VALUES (%s,'Seed',%s)",
+                     (article["id"], "https://example.com/" + article["id"]))
+        conn.execute("""INSERT INTO public.user_feed_cache
+            (user_id,article_id,feed_request_id,relevance_score) VALUES (%s,%s,%s,1)""",
+            (user, article["id"], receipt))
+
+    async def feed(*args, **kwargs):
+        return articles
+
+    async def generate(*args):
+        if invalidate:
+            app_main._clear_user_feed_cache(conn, user)
+        return "Current"
+
+    monkeypatch.setattr(feed_service, "get_personalized_feed", feed)
+    monkeypatch.setattr(openai_service, "get_openai_service", lambda: SimpleNamespace(generate_briefing=generate))
+    result = asyncio.run(app_main.get_briefing(f"Bearer {token}", conn))
+    assert result["content"] == (None if invalidate else "Current")
+    cached = conn.execute("SELECT content FROM public.briefing_cache WHERE user_id=%s", (user,)).fetchone()
+    assert cached == (None if invalidate else {"content": "Current"})
+
+
+@pytest.mark.parametrize("reader_enabled", [False, True])
+def test_tap_after_account_deletion_is_rejected(conn, monkeypatch, reader_enabled):
+    import asyncio
+    from app.services import reader_integration
+
+    monkeypatch.setattr(reader_integration, "enabled", lambda: reader_enabled)
+    user = _make_user(conn)
+    _seed_user_rows(conn, user)
+    token = _make_session(conn, user)
+    article = conn.execute(
+        "SELECT article_id FROM public.user_feed_cache WHERE user_id=%s", (user,)
+    ).fetchone()["article_id"]
+
+    def authenticate_then_delete(connection, value):
+        assert value == token
+        connection.execute("UPDATE public.users SET is_deleted=true WHERE id=%s", (user,))
+        return user
+
+    monkeypatch.setattr(app_main, "_get_user_id_from_token", authenticate_then_delete)
+    event = {"article_id": str(article), "event_id": str(uuid.uuid4()), "type": "tap"}
+    with pytest.raises(app_main.HTTPException) as error:
+        asyncio.run(app_main.submit_reading_events({"events": [event]}, f"Bearer {token}", conn))
+    assert error.value.status_code == 401
+    assert not conn.execute(
+        "SELECT 1 FROM public.reading_events WHERE client_event_id=%s", (event["event_id"],)
+    ).fetchone()
+
+
+def test_feedback_id_reuse_cannot_acknowledge_another_action(conn, monkeypatch):
+    import asyncio
+    from app.services import reader_integration
+
+    monkeypatch.setattr(reader_integration, "enabled", lambda: False)
+    user = _make_user(conn)
+    _seed_user_rows(conn, user)
+    token = _make_session(conn, user)
+    article = conn.execute(
+        "SELECT article_id FROM public.user_feed_cache WHERE user_id=%s", (user,)
+    ).fetchone()["article_id"]
+    payload = {"event_id": str(uuid.uuid4()), "article_id": str(article), "action": "important"}
+    for _ in range(2):
+        assert asyncio.run(app_main.submit_feed_feedback(payload, f"Bearer {token}", conn))["status"] == "ok"
+    with pytest.raises(app_main.HTTPException) as error:
+        asyncio.run(app_main.submit_feed_feedback({**payload, "action": "hide_source"}, f"Bearer {token}", conn))
+    assert error.value.status_code == 409

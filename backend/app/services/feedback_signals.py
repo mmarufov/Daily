@@ -93,58 +93,40 @@ def _attributions(conn, user_id: str, article_id) -> list[tuple[str, str]]:
 
 
 def apply_feedback(conn, user_id: str, article_id: str, action: str) -> int:
-    """Record an explicit correction as durable preference weight.
-
-    Returns the number of signals adjusted. Best-effort: a failure here must not
-    fail the user's tap.
-    """
+    """Apply each distinct attribution once inside the caller's transaction."""
     if action not in FEEDBACK_DELTAS:
         return 0
-    # S10 C: route through the one shared reward function rather than a local
-    # dict lookup. Currently equivalent to FEEDBACK_DELTAS[action] (no implicit
-    # terms apply here -- explicit-action feedback has none to add), but this
-    # is now the single call site any future implicit term also flows through.
     delta = _reward.reward(action)
-
     try:
         article_uuid = _uuid.UUID(str(article_id))
     except (ValueError, AttributeError):
         return 0
 
-    try:
-        pairs = _attributions(conn, user_id, article_uuid)
-        if not pairs:
-            return 0
-
-        with conn.cursor() as cur:
-            for kind, value in pairs:
-                # S10 A4: decay the STORED weight to now() before adding the new
-                # delta, in the same statement. Previously decay only applied at
-                # read time (load_feedback_signals), so a year-old -1.0 never
-                # relaxed before a fresh +0.2 landed on top of it -- a small
-                # positive correction could not undo an old, faded negative one.
-                # Matches the fixed pattern in reader_feedback.py's S5 UPSERT.
-                cur.execute(
-                    """
-                    INSERT INTO public.user_feedback_signals
-                        (user_id, kind, value, weight, events, updated_at)
-                    VALUES (%s, %s, %s, %s, 1, now())
-                    ON CONFLICT (user_id, kind, value) DO UPDATE SET
-                        weight = GREATEST(%s, LEAST(%s,
-                            public.user_feedback_signals.weight * power(0.5,
-                                GREATEST(0, extract(epoch FROM (now() - public.user_feedback_signals.updated_at)))
-                                / (%s * 86400))
-                            + EXCLUDED.weight)),
-                        events = public.user_feedback_signals.events + 1,
-                        updated_at = now()
-                    """,
-                    (user_id, kind, value, delta * KIND_FACTORS.get(kind, 0.5),
-                     WEIGHT_FLOOR, WEIGHT_CEILING, HALF_LIFE_DAYS),
-                )
-        return len(pairs)
-    except Exception:
-        logger.exception("Failed to apply feedback for user %s article %s", user_id, article_id)
+    pairs = list(dict.fromkeys(_attributions(conn, user_id, article_uuid)))
+    if not pairs:
         return 0
+
+    with conn.cursor() as cur:
+        for kind, value in pairs:
+            # Decay the stored weight before adding the new delta.
+            cur.execute(
+                """
+                INSERT INTO public.user_feedback_signals
+                    (user_id, kind, value, weight, events, updated_at)
+                VALUES (%s, %s, %s, %s, 1, now())
+                ON CONFLICT (user_id, kind, value) DO UPDATE SET
+                    weight = GREATEST(%s, LEAST(%s,
+                        public.user_feedback_signals.weight * power(0.5,
+                            GREATEST(0, extract(epoch FROM (now() - public.user_feedback_signals.updated_at)))
+                            / (%s * 86400))
+                        + EXCLUDED.weight)),
+                    events = public.user_feedback_signals.events + 1,
+                    updated_at = now()
+                """,
+                (user_id, kind, value, delta * KIND_FACTORS.get(kind, 0.5),
+                 WEIGHT_FLOOR, WEIGHT_CEILING, HALF_LIFE_DAYS),
+            )
+    return len(pairs)
 
 
 def load_feedback_signals(conn, user_id: str) -> dict[str, dict[str, float]]:

@@ -20,16 +20,6 @@ USER_ID = "11111111-1111-1111-1111-111111111111"
 
 
 def _module(name):
-    """Resolve `app.*` at call time, never at import time.
-
-    `test_app_middleware.py` evicts and re-imports every `app.*` module during
-    collection so it can exercise the real FastAPI instead of the stub. A
-    module-level `from app import main` here would bind the pre-eviction object
-    while the endpoint under test resolves the post-eviction one, so patches
-    would land on a module nobody calls -- passing alone, failing in the full
-    suite. See docs/notes/lessons.md, "A test suite with no conftest.py has
-    order-dependent behaviour".
-    """
     return sys.modules.get(name) or importlib.import_module(name)
 
 

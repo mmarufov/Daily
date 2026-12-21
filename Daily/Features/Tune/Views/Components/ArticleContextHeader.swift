@@ -14,7 +14,7 @@ struct ArticleContextHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppSpacing.sm) {
-            Text("Tuning for this story")
+            Text("Discussing this story")
                 .font(AppTypography.metaCaps)
                 .tracking(0.8)
                 .textCase(.uppercase)
@@ -23,11 +23,9 @@ struct ArticleContextHeader: View {
 
             StoryRow(article: article)
 
-            Rectangle()
-                .fill(EditionPalette.sepia)
-                .frame(height: EditionPalette.hairlineWidth)
+            EditionDivider()
 
-            Text("Try: \"less like this\", \"more deep dives\", \"why was this picked\"")
+            Text("Ask about the reporting, the context, or what to watch next.")
                 .font(AppTypography.dek)
                 .italic()
                 .foregroundStyle(EditionPalette.ink60)

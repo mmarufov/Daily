@@ -85,6 +85,11 @@ def db(s8_database_url):
         yield conn
 
 
+@pytest.fixture(autouse=True)
+def reader_receipts(monkeypatch):
+    monkeypatch.setenv("S5_READER_ENABLED", "true")
+
+
 def receipt(db):
     state = repo.configure(db, deepcopy(RECIPE), approved=True, serving=True)
     reader_feedback.record_delivery(db, USER, EDITION,

@@ -8,6 +8,7 @@ source. See docs/stages/s10-learning-audit.md L1/L4/L5/L7 and
 docs/stages/s10-implementation-plan.md batch A.
 """
 import asyncio
+from contextlib import nullcontext
 import uuid
 
 import pytest
@@ -27,18 +28,15 @@ class FakeCursor:
         q = " ".join(query.split())
         self.store["executed"].append((q, params))
         self._rows = []
-        if q.startswith("SELECT feed_request_id FROM public.user_feed_cache"):
+        if q.startswith(("SELECT id FROM public.users", "SELECT id FROM public.articles")):
+            self._rows = [{"id": params[0]}]
+        elif q.startswith("SELECT feed_request_id FROM public.user_feed_cache"):
             row = self.store.get("cached_receipt")
             self._rows = [row] if row else []
         elif q.startswith("INSERT INTO public.reading_events"):
             self.rowcount = self.store.get("insert_rowcount", 1)
             self.store["last_insert_params"] = params
-            # hide_source's INSERT embeds the event_type as a SQL literal
-            # (VALUES (%s, %s, 'hide_source', %s, %s)); the general branch
-            # parameterizes it (VALUES (%s, %s, %s, %s, %s)).
-            self.store["last_insert_event_type"] = (
-                "hide_source" if "'hide_source'" in q else (params[2] if len(params) > 2 else None)
-            )
+            self.store["last_insert_event_type"] = params[2]
         elif q.startswith("UPDATE public.user_sources"):
             self.store["hide_source_update_params"] = params
 
@@ -59,6 +57,9 @@ class FakeConn:
             "cached_receipt": cached_receipt,
             "insert_rowcount": insert_rowcount,
         }
+
+    def transaction(self):
+        return nullcontext()
 
     def cursor(self):
         return FakeCursor(self.store)
@@ -159,3 +160,15 @@ class TestHideSourceSuppression:
         assert result == {"status": "ok", "action": "hide_source"}
         assert conn.store.get("hide_source_update_params") is not None
         assert conn.store.get("last_insert_event_type") == "hide_source"
+
+@pytest.mark.parametrize("bad", [
+    {"event_id": "bad"}, {"feed_request_id": "bad"}, {"position": True},
+    {"position": -1}, {"position": 2**31}, {"position": "3"},
+])
+def test_invalid_feedback_metadata_does_not_write(monkeypatch, bad):
+    _auth(monkeypatch)
+    conn = FakeConn()
+    with pytest.raises(main.HTTPException) as error:
+        _call(conn, {"article_id": str(uuid.uuid4()), "action": "hide_source", **bad})
+    assert error.value.status_code == 400
+    assert conn.writes() == []

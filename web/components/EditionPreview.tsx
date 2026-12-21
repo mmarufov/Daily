@@ -5,7 +5,7 @@ import type { EditionPreviewData } from '@/lib/home-evidence'
 export function EditionPreview({ edition }: { readonly edition: EditionPreviewData | null }) {
   if (edition === null) return (
     <aside className="edition-preview edition-unavailable" data-testid="edition-preview">
-      <p className="eyebrow">Ray's edition</p>
+      <p className="eyebrow">Ray&apos;s edition</p>
       <p>The recorded Ray edition is unavailable.</p>
       <Link href="/reader" prefetch={false} className="text-link">Open the Reader <span aria-hidden="true">→</span></Link>
     </aside>
